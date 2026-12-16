@@ -12,6 +12,7 @@ from opendbc.car.toyota.values import CAR, NO_STOP_TIMER_CAR, TSS2_CAR, \
                                         CarControllerParams, ToyotaFlags
 from opendbc.can import CANPacker
 
+from opendbc.sunnypilot.car.toyota.auto_brake_hold import AutoBrakeHoldCarController
 from opendbc.sunnypilot.car.toyota.enhanced_bsm import EnhancedBsmCarController
 from opendbc.sunnypilot.car.toyota.gas_interceptor import GasInterceptorCarController
 from opendbc.sunnypilot.car.toyota.values import ToyotaFlagsSP, TSS2_SMOOTH_KI
@@ -86,6 +87,7 @@ class CarController(CarControllerBase, GasInterceptorCarController):
     self.secoc_prev_reset_counter = 0
 
     self.enhanced_bsm = EnhancedBsmCarController()
+    self.auto_brake_hold = AutoBrakeHoldCarController(CP, CP_SP)  # sunnypilot hook (tncr): auto_brake_hold.py
 
   def update(self, CC, CC_SP, CS, now_nanos):
     actuators = CC.actuators
@@ -201,6 +203,9 @@ class CarController(CarControllerBase, GasInterceptorCarController):
           self.standstill_req = True
 
     self.last_standstill = CS.out.standstill
+
+    if self.auto_brake_hold.enabled:  # sunnypilot hook (tncr)
+      can_sends.extend(self.auto_brake_hold.update(CS, self.frame, self.packer, pitch_deg=math.degrees(self.pitch.x)))
 
     # handle UI messages
     fcw_alert = hud_control.visualAlert == VisualAlert.fcw

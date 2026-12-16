@@ -11,7 +11,6 @@ from opendbc.car.structs import car
 from openpilot.common.params import Params
 from openpilot.common.realtime import config_realtime_process, Priority, Ratekeeper
 from openpilot.common.swaglog import cloudlog, ForwardingHandler
-
 from opendbc.car import DT_CTRL, structs
 from opendbc.car.can_definitions import CanData, CanRecvCallable, CanSendCallable
 from opendbc.car.carlog import carlog
@@ -101,7 +100,7 @@ class Car:
       alpha_long_allowed = self.params.get_bool("AlphaLongitudinalEnabled")
 
       cached_params = None
-      cached_params_raw = self.params.get("CarParamsCache")
+      cached_params_raw = sunnypilot_interfaces.cached_car_params(self.params)  # sunnypilot hook: no ECU query at boot when the platform is fixed
       if cached_params_raw is not None:
         with car.CarParams.from_bytes(cached_params_raw) as _cached_params:
           cached_params = _cached_params
@@ -215,7 +214,10 @@ class Car:
       self.v_cruise_helper.initialize_v_cruise(self.CS_prev, self.initial_cruise_speed)
 
     # TODO: mirror the carState.cruiseState struct?
-    CS.vCruise = float(self.v_cruise_helper.v_cruise_kph)
+    # vCruise feeds the longitudinal planner (capped at the PCM set speed + headroom on the Toyota software set speed,
+    # see VCruiseHelperSP.pcm_ceiling_sp, tncr18 ce25c42170), vCruiseCluster is the driver's
+    # target shown on the HUD
+    CS.vCruise = float(self.v_cruise_helper.v_cruise_planner_kph)
     CS.vCruiseCluster = float(self.v_cruise_helper.v_cruise_cluster_kph)
 
     return CS, CS_SP, RD

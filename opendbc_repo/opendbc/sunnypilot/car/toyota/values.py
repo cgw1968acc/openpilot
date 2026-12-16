@@ -16,6 +16,7 @@ class ToyotaFlagsSP(IntFlag):
   STOP_AND_GO_HACK = 16
   TSS2_SMOOTH = 32
   ENHANCED_BSM = 64
+  SP_AUTO_BRAKE_HOLD = 128  # tncr: auto brake hold (auto_brake_hold.py)
 
 
 # kiBP, kiV for the PCM accel PID with TSS2_SMOOTH
@@ -27,3 +28,4 @@ class ToyotaSafetyFlagsSP:
   UNSUPPORTED_DSU = 1
   GAS_INTERCEPTOR = 2
   ENHANCED_BSM = 4
+  AUTO_BRAKE_HOLD = 8

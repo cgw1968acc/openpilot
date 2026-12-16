@@ -1,6 +1,7 @@
 import copy
 
 from opendbc.can import CANDefine, CANParser
+from opendbc.can.dbc import DBC as DBCParser
 from opendbc.car import Bus, DT_CTRL, create_button_events, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.common.filter_simple import FirstOrderFilter
@@ -12,6 +13,7 @@ from opendbc.sunnypilot.car.toyota.values import ToyotaFlagsSP
 
 ButtonType = structs.CarState.ButtonEvent.Type
 SteerControlType = structs.CarParams.SteerControlType
+
 
 # These steering fault definitions seem to be common across LKA (torque) and LTA (angle):
 # - high steer rate fault: goes to 21 or 25 for 1 frame, then 9 for 2 seconds
@@ -32,6 +34,7 @@ class CarState(CarStateBase, CarStateExt):
     can_define = CANDefine(DBC[CP.carFingerprint][Bus.pt])
     self.eps_torque_scale = EPS_SCALE[CP.carFingerprint] / 100.
     self.cluster_speed_hyst_gap = CV.KPH_TO_MS / 2.
+    self.cluster_speed_hyst_gap = self.cluster_hyst_gap_sp(self.cluster_speed_hyst_gap)  # sunnypilot hook
     self.cluster_min_speed = CV.KPH_TO_MS / 2.
 
     if CP.flags & ToyotaFlags.SECOC.value:
@@ -55,6 +58,10 @@ class CarState(CarStateBase, CarStateExt):
     self.gvc = 0.0
     self.secoc_synchronization = None
 
+    if CP_SP.flags & ToyotaFlagsSP.SP_AUTO_BRAKE_HOLD:
+      self.pre_collision_2 = {}
+    self.brake_force = float('nan')
+
   def update(self, can_parsers) -> tuple[structs.CarState, structs.CarStateSP]:
     cp = can_parsers[Bus.pt]
     cp_cam = can_parsers[Bus.cam]
@@ -72,21 +79,24 @@ class CarState(CarStateBase, CarStateExt):
     ret.parkingBrake = cp.vl["BODY_CONTROL_STATE"]["PARKING_BRAKE"] == 1
 
     ret.brakePressed = cp.vl["BRAKE_MODULE"]["BRAKE_PRESSED"] != 0
-    ret.brakeHoldActive = cp.vl["ESP_CONTROL"]["BRAKE_HOLD_ACTIVE"] == 1
+    #ret.brakeHoldActive = cp.vl["ESP_CONTROL"]["BRAKE_HOLD_ACTIVE"] == 1
 
     if self.CP.flags & ToyotaFlags.SECOC.value:
       self.secoc_synchronization = copy.copy(cp.vl["SECOC_SYNCHRONIZATION"])
       ret.gasPressed = cp.vl["GAS_PEDAL"]["GAS_PEDAL_USER"] > 0
       can_gear = int(cp.vl["GEAR_PACKET_HYBRID"]["GEAR"])
     else:
-      ret.gasPressed = cp.vl["PCM_CRUISE"]["GAS_RELEASED"] == 0
+      ret.gasPressed = cp.vl["PCM_CRUISE"]["GAS_RELEASED"] == 0  # TODO: these also have GAS_PEDAL, come back and unify
       can_gear = int(cp.vl["GEAR_PACKET"]["GEAR"])
       if not self.CP.flags & ToyotaFlags.DISABLE_RADAR.value:
         ret.stockAeb = bool(cp_acc.vl["PRE_COLLISION"]["PRECOLLISION_ACTIVE"] and cp_acc.vl["PRE_COLLISION"]["FORCE"] < -1e-5)
 
     wheel_speeds = [cp.vl["WHEEL_SPEEDS"][f"WHEEL_SPEED_{whl}"] for whl in ("FL", "FR", "RL", "RR")]
     self.parse_wheel_speeds(ret, *wheel_speeds)
+    self.wheel_speeds_raw = wheel_speeds  # sunnypilot hook (tncr): auto_brake_hold.py mirrors panda's vehicle_moving
     ret.vEgoCluster = ret.vEgo * 1.015  # minimum of all the cars
+    ret.vEgoCluster = self.cluster_speed_sp(ret.vEgo, ret.vEgoCluster)  # sunnypilot hook
+    self.wheel_pulse_creep_sp(ret, cp)  # sunnypilot hook
 
     # moving if any wheel turns, either way, like the safety
     ret.standstill = all(abs(speed) < 1e-3 for speed in wheel_speeds)
@@ -150,6 +160,7 @@ class CarState(CarStateBase, CarStateExt):
     if ret.cruiseState.speed != 0:
       conversion_factor = CV.KPH_TO_MS if is_metric else CV.MPH_TO_MS
       ret.cruiseState.speedCluster = cluster_set_speed * conversion_factor
+      ret.cruiseState.speed = self.set_speed_target_sp(ret.cruiseState.speed, ret.cruiseState.speedCluster, is_metric)  # sunnypilot hook
 
     if self.CP.flags & ToyotaFlags.TSS2 and not self.CP.flags & ToyotaFlags.DISABLE_RADAR.value:
       if not (self.CP_SP.flags & ToyotaFlagsSP.SMART_DSU.value):
@@ -207,7 +218,14 @@ class CarState(CarStateBase, CarStateExt):
 
       buttonEvents += create_button_events(self.distance_button, prev_distance_button, {1: ButtonType.gapAdjustCruise})
 
+    buttonEvents += self.cruise_button_events_sp(cp)  # sunnypilot hook
+
     ret.buttonEvents = buttonEvents
+
+    if self.CP_SP.flags & ToyotaFlagsSP.SP_AUTO_BRAKE_HOLD:
+      self.pre_collision_2 = copy.copy(cp_cam.vl["PRE_COLLISION_2"])
+      if "BRAKE" in cp.vl:
+        self.brake_force = float(cp.vl["BRAKE"]["BRAKE_FORCE"])
 
     CarStateExt.update_ext(self, ret, ret_sp, can_parsers)
 
@@ -219,6 +237,9 @@ class CarState(CarStateBase, CarStateExt):
       ("BLINKERS_STATE", float('nan')),
     ]
     CarStateExt.get_parser(CP, CP_SP, pt_messages)
+    if CP_SP.flags & ToyotaFlagsSP.SP_AUTO_BRAKE_HOLD and "BRAKE" in DBCParser(DBC[CP.carFingerprint][Bus.pt]).name_to_msg:
+      pt_messages.append(("BRAKE", float('nan')))
+    pt_messages += CarStateExt.extra_pt_messages_sp(CP_SP, DBCParser(DBC[CP.carFingerprint][Bus.pt]).name_to_msg)  # sunnypilot hook
 
     cam_messages = [
       ("RSA1", 0),

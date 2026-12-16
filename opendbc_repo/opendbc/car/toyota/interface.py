@@ -7,6 +7,7 @@ from opendbc.car.toyota.values import Ecu, CAR, DBC, ToyotaFlags, CarControllerP
 from opendbc.car.disable_ecu import disable_ecu
 from opendbc.car.interfaces import CarInterfaceBase
 from opendbc.sunnypilot.car.toyota.values import ToyotaFlagsSP, ToyotaSafetyFlagsSP
+from opendbc.sunnypilot.car.toyota.fingerprints_ext import hybrid_can_messages
 
 SteerControlType = structs.CarParams.SteerControlType
 
@@ -55,7 +56,7 @@ class CarInterface(CarInterfaceBase):
     # In TSS2 cars, the camera does long control
     found_ecus = [fw.ecu for fw in car_fw]
 
-    if Ecu.hybrid in found_ecus:
+    if Ecu.hybrid in found_ecus or hybrid_can_messages(fingerprint):  # sunnypilot hook: fingerprints_ext.py
       ret.flags |= ToyotaFlags.HYBRID.value
 
     if candidate == CAR.TOYOTA_PRIUS:
@@ -192,6 +193,14 @@ class CarInterface(CarInterfaceBase):
       stock_cp.safetyConfigs[0].safetyParam |= ToyotaSafetyFlags.STOCK_LONGITUDINAL.value
     else:
       stock_cp.safetyConfigs[0].safetyParam &= ~ToyotaSafetyFlags.STOCK_LONGITUDINAL.value
+
+    # Corolla Cross short-press +/-5: track the cruise set speed in software instead of mirroring PCM_CRUISE_2->SET_SPEED.
+    # The PCM still owns engagement (pcmCruise stays True, so cancel and panda safety are unchanged), it only stops owning
+    # the target speed; a short press moves openpilot's target by CustomAccShortPressIncrement, a long press only moves the
+    # PCM's own number (the ceiling). Depends on the set speed buttons synthesized from CLUTCH (0x361) in carstate.py, so
+    # keep the two conditions in sync (tncr18 7bbad13422 + cfd771a7b8; selfdrive/car/cruise.py has the consumer side).
+    if candidate == CAR.TOYOTA_COROLLA_TSS2 and stock_cp.openpilotLongitudinalControl:
+      ret.pcmCruiseSpeed = False
 
     return ret
 

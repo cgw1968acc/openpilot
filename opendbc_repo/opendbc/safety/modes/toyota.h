@@ -296,6 +296,15 @@ static bool toyota_tx_hook(const CANPacket_t *msg) {
     }
   }
 
+  // SP (tncr): auto brake hold (https://github.com/AlexandreSato). openpilot's PRE_COLLISION_2 only while the car
+  // stands with the gas released, ACC main on and cruise not engaged: the same window in which the camera's own
+  // 0x344 is kept off the bus (toyota_fwd_hook), so the two never overlap
+  if (msg_matches(msg, 0x344U, 0U) && safety_setup.toyota_auto_brake_hold) {
+    if (safety.vehicle_moving || safety.gas_pressed || !safety.acc_main_on || safety.cruise_engaged_prev) {
+      tx = false;
+    }
+  }
+
   // STEERING_LTA angle steering check
   if (msg_matches(msg, 0x191U, 0U)) {
     // check the STEER_REQUEST, STEER_REQUEST_2, TORQUE_WIND_DOWN, STEER_ANGLE_CMD signals
@@ -441,6 +450,7 @@ static safety_config toyota_init(uint16_t param) {
   const uint16_t TOYOTA_PARAM_SP_UNSUPPORTED_DSU = 1;
   const uint16_t TOYTOA_PARAM_SP_GAS_INTERCEPTOR = 2;
   const uint16_t TOYOTA_PARAM_SP_ENHANCED_BSM = 4;
+  const uint16_t TOYOTA_PARAM_SP_AUTO_BRAKE_HOLD = 8;
 
 #ifdef ALLOW_DEBUG
   const uint32_t TOYOTA_PARAM_SECOC = 8UL << TOYOTA_PARAM_OFFSET;
@@ -456,6 +466,7 @@ static safety_config toyota_init(uint16_t param) {
   const bool toyota_unsupported_dsu = GET_FLAG(safety_setup.current_safety_param_sp, TOYOTA_PARAM_SP_UNSUPPORTED_DSU);
   safety_setup.enable_gas_interceptor = GET_FLAG(safety_setup.current_safety_param_sp, TOYTOA_PARAM_SP_GAS_INTERCEPTOR);
   safety_setup.toyota_enhanced_bsm = GET_FLAG(safety_setup.current_safety_param_sp, TOYOTA_PARAM_SP_ENHANCED_BSM);
+  safety_setup.toyota_auto_brake_hold = GET_FLAG(safety_setup.current_safety_param_sp, TOYOTA_PARAM_SP_AUTO_BRAKE_HOLD);
 
   // gas interceptor should not be used if openpilot is not controlling longitudinal or is a TSK car
   if (safety_setup.toyota_stock_longitudinal || safety_setup.toyota_secoc) {
@@ -581,10 +592,26 @@ static safety_config toyota_init(uint16_t param) {
   return ret;
 }
 
+static bool toyota_fwd_hook(int bus_num, int addr) {
+  bool block_msg = false;
+
+  if (bus_num == 2) {
+    // SP (tncr): auto brake hold. The camera's PRE_COLLISION_2 is kept off the bus only in the window in which
+    // openpilot may send its own (see toyota_tx_hook); moving, gas pressed, ACC main off or cruise engaged, the
+    // camera's AEB message is forwarded untouched
+    bool is_aeb_msg = addr == 0x344;
+    block_msg = is_aeb_msg && safety_setup.toyota_auto_brake_hold && !safety.vehicle_moving && !safety.gas_pressed &&
+                safety.acc_main_on && !safety.cruise_engaged_prev;
+  }
+
+  return block_msg;
+}
+
 static const safety_hooks toyota_hooks = {
   .init = toyota_init,
   .rx = toyota_rx_hook,
   .tx = toyota_tx_hook,
+  .fwd = toyota_fwd_hook,
   .get_checksum = toyota_get_checksum,
   .compute_checksum = toyota_compute_checksum,
   .get_quality_flag_valid = toyota_get_quality_flag_valid,

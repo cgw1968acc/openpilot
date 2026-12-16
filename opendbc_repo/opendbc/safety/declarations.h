@@ -407,6 +407,7 @@ typedef struct {
   bool toyota_stock_longitudinal;
   bool toyota_lta;
   bool toyota_enhanced_bsm;
+  bool toyota_auto_brake_hold;  // SP (tncr): openpilot sends PRE_COLLISION_2 (0x344) to hold the car at a standstill
   int toyota_dbc_eps_torque_factor;   // conversion factor for STEER_TORQUE_EPS in %: see dbc file
 
   bool volkswagen_longitudinal;

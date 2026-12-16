@@ -158,6 +158,32 @@ class TestToyotaSafetyBase(common.CarSafetyTest, common.LongitudinalAccelSafetyT
       self.safety.set_safety_hooks(self.SAFETY_MODEL, self.SAFETY_PARAM)
       self.safety.init_tests()
 
+  def test_auto_brake_hold(self):
+    # SP (tncr): openpilot's PRE_COLLISION_2 (0x344) and the camera's forwarded one never overlap. With the flag,
+    # ours is only allowed while standing, gas released, ACC main on and cruise not engaged, and exactly then the
+    # camera's is not forwarded; without the flag nothing changes
+    if self.SAFETY_PARAM & ToyotaSafetyFlags.SECOC or self._safety_param_sp & ToyotaSafetyFlagsSP.GAS_INTERCEPTOR:
+      raise unittest.SkipTest("gas and cruise state come from other messages")
+    base_param_sp = self._safety_param_sp & ~ToyotaSafetyFlagsSP.AUTO_BRAKE_HOLD
+    pkt = libsafety_py.make_CANPacket(0x344, 0, b"\x00" * 8)
+    try:
+      for feature_on in (False, True):
+        self.safety.set_current_safety_param_sp(base_param_sp | (ToyotaSafetyFlagsSP.AUTO_BRAKE_HOLD if feature_on else 0))
+        self.safety.set_safety_hooks(self.SAFETY_MODEL, self.SAFETY_PARAM)
+        self.safety.init_tests()
+        for moving, gas, main_on, cruise in itertools.product([False, True], repeat=4):
+          self._rx(self._speed_msg(1.0 if moving else 0.0))
+          self._rx(self.packer.make_can_msg_safety("PCM_CRUISE", 0, {"GAS_RELEASED": not gas, "CRUISE_ACTIVE": cruise}))
+          self._rx(self._acc_state_msg(main_on))
+          window = not moving and not gas and main_on and not cruise
+          state = f"{feature_on=} {moving=} {gas=} {main_on=} {cruise=}"
+          self.assertEqual(bool(self.LONGITUDINAL) and (window or not feature_on), self._tx(pkt), state)
+          self.assertEqual(-1 if (feature_on and window) else 0, self.safety.safety_fwd_hook(2, 0x344), state)
+    finally:
+      self.safety.set_current_safety_param_sp(self._safety_param_sp)
+      self.safety.set_safety_hooks(self.SAFETY_MODEL, self.SAFETY_PARAM)
+      self.safety.init_tests()
+
   def test_block_aeb(self):
     for controls_allowed in (True, False):
       for bad in (True, False):
