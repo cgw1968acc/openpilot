@@ -22,6 +22,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.blinker_pause_lateral import Bl
 from openpilot.sunnypilot.selfdrive.controls.lib.highway_plan_curvature import HighwayPlanCurvature
 from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_v0 import LatControlTorque as LatControlTorqueV0
 from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_split import LatControlTorqueSplit, SPLIT_ENABLED
+from openpilot.sunnypilot.selfdrive.controls.lib.stop_end import StopEndHold
 
 
 # cap how fast the commanded curvature builds at the start of a lane change so the switch eases in instead of
@@ -59,6 +60,7 @@ class ControlsExt(ModelStateBase):
     self._lead_frame = -1
     self._leads: tuple[dict, dict] = ({}, {})
     self.highway_plan_curvature = HighwayPlanCurvature()  # highway curvature swing, see highway_plan_curvature.py
+    self.stop_end = StopEndHold()  # flat brake command below 5 kph, see stop_end.py
 
     cloudlog.info("controlsd_ext is waiting for CarParamsSP")
     self.CP_SP = messaging.log_from_bytes(params.get("CarParamsSP", block=True), custom.CarParamsSP)
@@ -166,6 +168,12 @@ class ControlsExt(ModelStateBase):
       return min(max(new_desired_curvature, desired_curvature - max_lc_delta), desired_curvature + max_lc_delta)
     self.lane_change_start_t = 0.0
     return new_desired_curvature
+
+  def stop_end_accel_sp(self, accel: float, CS, long_active: bool, sm: messaging.SubMaster) -> float:
+    """flat brake command below 5 kph at the end of a stop, see stop_end.py"""
+    lead = sm['radarState'].leadOne
+    return self.stop_end.update(accel, CS.vEgo, CS.standstill, CS.gasPressed, long_active,
+                                lead.dRel if lead.present else None)
 
   def desired_curvature_sp(self, new_desired_curvature: float, model_v2, v_ego: float, model_lat_active: bool) -> float:
     """sunnypilot hook after stock controlsd picks the new desired curvature: lane-change start rate, then the
