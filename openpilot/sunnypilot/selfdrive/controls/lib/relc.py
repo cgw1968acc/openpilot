@@ -9,6 +9,7 @@ import numpy as np
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.params import Params
+from openpilot.sunnypilot.selfdrive.controls.lib.lane_change_defaults import ROAD_EDGE_LANE_CHANGE_SP
 
 NEARSIDE_PROB = 0.2
 EDGE_PROB = 0.35
@@ -18,11 +19,10 @@ MIN_SPEED = 20 * CV.MPH_TO_MS
 VEHICLE_EDGE_MARGIN = 1.08
 EDGE_CLEARANCE = 3.7
 
-
 class RoadEdgeLaneChangeController:
   def __init__(self):
     self.params = Params()
-    self.enabled = self.params.get_bool("RoadEdgeLaneChangeEnabled")
+    self.enabled = ROAD_EDGE_LANE_CHANGE_SP  # sunnypilot hook (tncrb): always on, lane_change_defaults.py
     self.param_read_counter = 0
     self.left_edge_detected = False
     self.right_edge_detected = False
@@ -32,7 +32,7 @@ class RoadEdgeLaneChangeController:
     self.right_clear_timer = 0.0
 
   def read_params(self) -> None:
-    self.enabled = self.params.get_bool("RoadEdgeLaneChangeEnabled")
+    self.enabled = ROAD_EDGE_LANE_CHANGE_SP  # sunnypilot hook (tncrb): always on, lane_change_defaults.py
 
   def update_params(self) -> None:
     if self.param_read_counter % 50 == 0:

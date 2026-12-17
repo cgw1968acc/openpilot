@@ -289,3 +289,15 @@ class TestAutoLaneChangeController(OpenpilotTestCase):
     # BSM detected with nudge - should still be blocked
     self.alc.update_lane_change(blindspot_detected=True, edge_detected=False, brake_pressed=False, torque_applied=True)
     assert self.alc.lane_change_blocked
+
+def test_fixed_half_second_after_the_blinker_whatever_the_parameter_says():
+  # tncrb, owner 2026-12-17: "permanently 0.5 s after the blinker, always" (lane_change_defaults.py)
+  from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
+  from openpilot.sunnypilot.selfdrive.controls.lib.auto_lane_change import AUTO_LANE_CHANGE_TIMER
+  dh = DesireHelper()
+  dh.alc.params.put("AutoLaneChangeTimer", AutoLaneChangeMode.NUDGE)
+  for _ in range(120):
+    dh.alc.update_params()
+  assert dh.alc.lane_change_set_timer == AutoLaneChangeMode.HALF_SECOND
+  assert AUTO_LANE_CHANGE_TIMER[dh.alc.lane_change_set_timer] == 0.5
+

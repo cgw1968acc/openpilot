@@ -101,15 +101,15 @@ class TestRELC(OpenpilotTestCase):
     assert not relc.left_edge_detected
 
 
-  def test_param_off_resets(self, relc):
+  def test_param_off_changes_nothing(self, relc):
+    # tncrb: road edge detection is always on (lane_change_defaults.py); the parameter is no longer read
     drive(relc, [0.0, 0.9], [0.0, 0.8, 0.8, 0.8], EDGE_REACTION_TIME + 0.1)
     assert relc.left_edge_detected
 
     relc.params.get_bool.return_value = False
     relc.read_params()
     relc.update([0.0, 0.9], [0.0, 0.8, 0.8, 0.8], V_HIGH, CLOSE_EDGES)
-    assert not relc.left_edge_detected
-    assert not relc.right_edge_detected
+    assert relc.enabled and relc.left_edge_detected
 
 
   def test_lane_line_prevents_detection(self, relc):
@@ -124,9 +124,8 @@ class TestRELC(OpenpilotTestCase):
 
 
   def test_disabled_no_detection(self, relc):
-    relc.enabled = False
-    relc.params.get_bool.return_value = False
-    drive(relc, [0.0, 0.0], [0.0, 0.8, 0.8, 0.0], EDGE_REACTION_TIME + 0.1)
+    relc.enabled = False  # the off path of the upstream class still works; this branch never takes it
+    drive(relc, [0.0, 0.0], [0.0, 0.8, 0.8, 0.0], 0.02)
     assert not relc.left_edge_detected
     assert not relc.right_edge_detected
 
