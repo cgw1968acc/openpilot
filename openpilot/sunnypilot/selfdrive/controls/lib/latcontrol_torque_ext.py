@@ -32,7 +32,7 @@ PATH_CORRECTIONS_ENABLED = False
 # schedule (lateral_path/curve_bias.py: 0 at 30 km/h, 5 % at 40, 6 % at 50, 8.5 % at 60, 9 % at 70, 15.5 % from 90)
 # and does not read the lane lines, so it cannot do what the lane centering did at 21:25 (there it was 0.08-0.11 of
 # the 0.5 m/s^2 taken away). tncr1's values unchanged; to be tuned for the big model from the next drives.
-CURVE_OUTWARD_BIAS_ENABLED = False  # owner 2026-12-17 night: off again, to see whether the big model fails less often without it
+CURVE_OUTWARD_BIAS_ENABLED = True
 
 class LatControlTorqueExt(NeuralNetworkLateralControl, LatControlTorqueExtOverride):
   def __init__(self, lac_torque, CP, CP_SP, CI):
