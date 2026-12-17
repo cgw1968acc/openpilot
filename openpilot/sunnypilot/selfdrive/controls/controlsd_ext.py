@@ -60,7 +60,7 @@ class ControlsExt(ModelStateBase):
     self._lead_frame = -1
     self._leads: tuple[dict, dict] = ({}, {})
     self.highway_plan_curvature = HighwayPlanCurvature()  # highway curvature swing, see highway_plan_curvature.py
-    self.stop_end = StopEndHold()  # flat brake command below 5 kph, see stop_end.py
+    self.stop_end = StopEndHold()  # stop end below 8 kph, see stop_end.py
 
     cloudlog.info("controlsd_ext is waiting for CarParamsSP")
     self.CP_SP = messaging.log_from_bytes(params.get("CarParamsSP", block=True), custom.CarParamsSP)
@@ -170,7 +170,7 @@ class ControlsExt(ModelStateBase):
     return new_desired_curvature
 
   def stop_end_accel_sp(self, accel: float, CS, long_active: bool, sm: messaging.SubMaster) -> float:
-    """flat brake command below 5 kph at the end of a stop, see stop_end.py"""
+    """stop end: line from 8 kph down to -0.40 at 4 kph, then flat, see stop_end.py"""
     lead = sm['radarState'].leadOne
     return self.stop_end.update(accel, CS.vEgo, CS.standstill, CS.gasPressed, long_active,
                                 lead.dRel if lead.present else None)
