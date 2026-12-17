@@ -263,6 +263,22 @@ class VCruiseHelperSP:
     self.v_cruise_cluster_kph = toyota_dial_from_canonical(self.v_cruise_kph)
     self.v_cruise_planner_kph = self.v_cruise_kph
 
+  def long_minus_to_zero_sp(self, CS, is_metric) -> None:
+    """Software set speed (Toyota): once - has been held past a short press (1 s) the target goes straight to the stop
+    target 0, at any speed, and stays there however long - stays held (port of dpcr toyota_set_speed.repeat_long_minus,
+    owner 2026-11-17; on tncrb 2026-12-17: "the long press of - does not go to zero, bring that over too"). The PCM's own
+    number stays what it is: the ceiling RES / + returns to. While overriding with the gas the target is never put
+    below the current speed. The release of such a press is ignored by software_pcm_short_press_sp."""
+    if self.button_timers[ButtonType.decelCruise] != self.cruise_long_press_frames + 1:
+      return
+    if not self.button_change_states[ButtonType.decelCruise]["enabled"]:
+      return
+    delta_kph = 0. - self.v_cruise_cluster_kph
+    if CS.gasPressed:
+      delta_kph = max(delta_kph, CS.vEgo * CV.MS_TO_KPH - self.v_cruise_kph)
+    if self.v_cruise_kph > 0. and delta_kph < 0.:
+      self._apply_software_pcm_cruise_delta(delta_kph, is_metric)
+
   def software_pcm_short_press_sp(self, CS, is_metric) -> bool:
     """Software set speed (Toyota): apply EVERY short-press release this cycle, in order, so rapid +/- taps
     accumulate. Each press uses the same snap-or-add rule as a single press (a custom increment of 5/10 snaps the
@@ -275,16 +291,21 @@ class VCruiseHelperSP:
     # stock cruise.py imports this module, so its button tables are imported here, at call time
     from openpilot.selfdrive.car.cruise import CRUISE_INTERVAL_SIGN, CRUISE_NEAREST_FUNC, IMPERIAL_INCREMENT
     base = 1. if is_metric else IMPERIAL_INCREMENT
+    self.long_minus_to_zero_sp(CS, is_metric)
     for b in CS.buttonEvents:
       if b.type.raw not in self.button_timers or b.pressed:
         continue
       hold = self.button_timers[b.type.raw]
-      if hold <= 0 or hold > self.cruise_long_press_frames:
-        continue  # not a short press (spurious, or a long press = ceiling move)
+      if hold <= 0:
+        continue  # spurious
       st = self.button_change_states[b.type.raw]
       if b.type.raw == ButtonType.accelCruise and self.v_cruise_kph == 0 and st["enabled"]:
-        self.resume_to_ceiling_sp(CS)  # set speed 0 (stopping or stopped): RES / + goes back up to the ceiling
+        # set speed 0 (stopping or stopped): RES / +, short or long, goes back up to the ceiling (dpcr, road 11-06
+        # 00:03:41: a long RES left the target at 0)
+        self.resume_to_ceiling_sp(CS)
         continue
+      if hold > self.cruise_long_press_frames:
+        continue  # a long press of + only moves the PCM ceiling; a long press of - went to 0 while held
       if b.type.raw == ButtonType.accelCruise and (st["standstill"] or CS.cruiseState.standstill):
         continue
       if not st["enabled"]:

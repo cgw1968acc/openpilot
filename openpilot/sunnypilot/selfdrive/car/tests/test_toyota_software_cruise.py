@@ -212,6 +212,54 @@ class TestToyotaStopTarget(unittest.TestCase):
       seen.append(self.helper.v_cruise_cluster_kph)
     self.assertEqual([s for s in seen if s <= 30.][:7], [30., 25., 20., 15., 10., 5., 0.])
 
+  def hold(self, button, frames):
+    self.step(events=[(button, True)])
+    seen = []
+    for _ in range(frames):
+      self.step()
+      seen.append(self.helper.v_cruise_cluster_kph)
+    self.step(events=[(button, False)])
+    return seen
+
+  def test_long_minus_goes_straight_to_zero(self):
+    self.engage_with_set()
+    start = self.helper.v_cruise_cluster_kph
+    seen = self.hold(ButtonType.decelCruise, TOYOTA_VIRTUAL_CRUISE_LONG_PRESS + 60)
+    self.assertEqual(seen[TOYOTA_VIRTUAL_CRUISE_LONG_PRESS - 5], start)   # nothing during the first second
+    self.assertEqual(set(seen[TOYOTA_VIRTUAL_CRUISE_LONG_PRESS + 5:]), {0.})  # then 0, and it stays 0 while held
+    self.assertEqual(self.helper.v_cruise_kph, 0.)                         # the release does not step again
+    self.assertEqual(self.helper.v_cruise_planner_kph, 0.)
+    self.step(n=50)
+    self.assertEqual(self.helper.v_cruise_kph, 0.)
+
+  def test_short_minus_still_steps_by_five(self):
+    self.engage_with_set()
+    start = self.helper.v_cruise_cluster_kph
+    self.tap(ButtonType.decelCruise, hold_frames=50)                       # 0.5 s: a short press
+    self.assertGreater(self.helper.v_cruise_cluster_kph, start - 5.01)
+    self.assertLess(self.helper.v_cruise_cluster_kph, start)
+
+  def test_long_minus_while_on_the_gas_does_not_go_below_the_speed(self):
+    self.engage_with_set()
+    plain_cs = self.cs
+
+    def cs_on_gas(events=()):
+      CS = plain_cs(events)
+      CS.gasPressed = True
+      return CS
+    self.cs = cs_on_gas
+    self.v_ego_kph = 60.                                                   # overriding, 60 under a target of ~78
+    self.hold(ButtonType.decelCruise, TOYOTA_VIRTUAL_CRUISE_LONG_PRESS + 20)
+    self.assertGreaterEqual(self.helper.v_cruise_kph, 60.)                 # down to about the current speed, not to 0
+    self.assertLess(self.helper.v_cruise_kph, 62.)
+
+  def test_long_res_from_zero_returns_to_the_ceiling(self):
+    self.engage_with_set()
+    self.hold(ButtonType.decelCruise, TOYOTA_VIRTUAL_CRUISE_LONG_PRESS + 20)
+    self.assertEqual(self.helper.v_cruise_kph, 0.)
+    self.hold(ButtonType.accelCruise, TOYOTA_VIRTUAL_CRUISE_LONG_PRESS + 20)
+    self.assertEqual(self.helper.v_cruise_cluster_kph, self.pcm_dial_kph)
+
   def test_res_from_zero_returns_to_the_ceiling(self):
     self.press_down_to_zero()
     self.tap(ButtonType.accelCruise)
