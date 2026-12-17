@@ -20,7 +20,7 @@ from openpilot.sunnypilot.livedelay.helpers import get_lat_delay
 from openpilot.sunnypilot.modeld_v2.modeld_base import ModelStateBase
 from openpilot.sunnypilot.selfdrive.controls.lib.blinker_pause_lateral import BlinkerPauseLateral
 from openpilot.sunnypilot.selfdrive.controls.lib.highway_plan_curvature import HighwayPlanCurvature
-from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.model_switch import SmallModelWeight
+from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.model_switch import ModelHandover, SmallModelWeight
 from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_v0 import LatControlTorque as LatControlTorqueV0
 from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_split import LatControlTorqueSplit, SPLIT_ENABLED
 from openpilot.sunnypilot.selfdrive.controls.lib.stop_end import StopEndHold
@@ -67,6 +67,7 @@ class ControlsExt(ModelStateBase):
     self._leads: tuple[dict, dict] = ({}, {})
     self.highway_plan_curvature = HighwayPlanCurvature()  # highway curvature swing, see highway_plan_curvature.py
     self.small_model_weight = SmallModelWeight(DT_CTRL)  # tncr1 tune for the small model only
+    self.model_handover = ModelHandover(DT_CTRL)
     self.stop_end = StopEndHold()  # stop end below 5 kph, see stop_end.py
 
     cloudlog.info("controlsd_ext is waiting for CarParamsSP")
@@ -188,6 +189,8 @@ class ControlsExt(ModelStateBase):
     lane_change_state = model_v2.meta.laneChangeState
     new_desired_curvature = self.lane_change_start_rate_sp(new_desired_curvature, self.desired_curvature,
                                                            lane_change_state, v_ego)
+    # a model that has just taken over (big model failure) is eased in, see ModelHandover
+    new_desired_curvature = self.model_handover.update(new_desired_curvature, self.desired_curvature, model_v2, v_ego, model_lat_active)
     # the tncr1 highway plan curvature belongs to the small model's tune (lateral_path/model_switch.py)
     w = self.small_model_weight.update(model_v2, model_lat_active)
     plan_curvature = self.highway_plan_curvature.update(new_desired_curvature, model_v2, v_ego, model_lat_active and w > 0.0,

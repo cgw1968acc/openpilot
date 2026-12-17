@@ -38,3 +38,38 @@ class SmallModelWeight:
     else:
       self.w = max(target, self.w - self.step)
     return self.w
+
+
+# The first second of a model that has just taken over is not to be trusted (owner 2026-12-18: "make the moment of the
+# hand-over smooth too"). When the big model fails, modeld's output pauses 0.95 s and then the small model starts
+# cold. Six failures on 2026-12-17, lateral accel requested before -> after: route 00000062 (62 km/h) -0.65 -> 0 ->
+# -1.3 -> -2.7 within 0.4 s (peak -4.7), steering output saturated at 1.00 one second later; route 00000064 (96 km/h)
+# output 0.83; route 0000005f a sign flip -0.43 -> +0.6. Stock only limits the request to 3.6 m/s^3, and openpilot
+# keeps steering for the 3 s of the soft disable that follows.
+# So for HANDOVER_T after the model changes while steering, the request may move away from the value in force at no
+# more than HANDOVER_JERK, rising to the stock limit at the end. It delays a turn-in that is really needed by the same
+# amount; during that time the driver is being told to take over.
+HANDOVER_T = [0.0, 1.0, 2.0]        # s since the model changed
+HANDOVER_JERK = [0.5, 0.5, 3.6]     # m/s^3 allowed; 3.6 = stock MAX_LATERAL_JERK
+
+
+class ModelHandover:
+  def __init__(self, dt: float):
+    self.dt = dt
+    self.big = None
+    self.t = HANDOVER_T[-1]
+
+  def update(self, new_curvature: float, prev_curvature: float, model_v2, v_ego: float, active: bool) -> float:
+    big = bool(model_v2.big)
+    if self.big is not None and big != self.big and active:
+      self.t = 0.0
+    self.big = big
+    if not active:
+      self.t = HANDOVER_T[-1]
+    if self.t >= HANDOVER_T[-1]:
+      return new_curvature
+    jerk = HANDOVER_JERK[0] if self.t <= HANDOVER_T[1] else \
+      HANDOVER_JERK[1] + (HANDOVER_JERK[2] - HANDOVER_JERK[1]) * (self.t - HANDOVER_T[1]) / (HANDOVER_T[2] - HANDOVER_T[1])
+    self.t += self.dt
+    step = jerk / max(v_ego, 5.0) ** 2 * self.dt
+    return min(max(new_curvature, prev_curvature - step), prev_curvature + step)
