@@ -56,7 +56,7 @@ TOYOTA_DIAL_OFFSET_KPH = 2.53  # 2.73 measured; -0.2 on 2026-09-26 so the dial s
 
 # Owner 2026-12-18 00:30 on tncrb: "a long press of - goes to zero when the speed is 60 or below, and at 30 a short
 # press of - goes to zero as well."
-LONG_MINUS_ZERO_BELOW_KPH = 60.       # the car's speed on the speedometer: a long press of - goes to 0 at or below this
+LONG_MINUS_ZERO_BELOW_KPH = 60.       # the set number: a long press of - goes to 0 from here or below
 SHORT_MINUS_ZERO_FROM_DIAL_KPH = 30.  # the set number: one short - from here or below goes straight to 0
 
 
@@ -273,15 +273,15 @@ class VCruiseHelperSP:
     """Software set speed (Toyota): once - has been held past a short press (1 s) the target goes straight to the stop
     target 0 and stays there however long - stays held (port of dpcr toyota_set_speed.repeat_long_minus, owner
     2026-11-17; on tncrb 2026-12-17: "the long press of - does not go to zero, bring that over too", then: "only when
-    the speed is 60 or below" - the car's own speed on the speedometer scale, read at that moment). The PCM's own
+    the speed is 60 or below" - corrected by the owner on 2026-12-18: the SET speed, the number shown). The PCM's own
     number stays what it is: the ceiling RES / + returns to. While overriding with the gas the target is never put
     below the current speed. The release of such a press is ignored by software_pcm_short_press_sp."""
     if self.button_timers[ButtonType.decelCruise] != self.cruise_long_press_frames + 1:
       return
     if not self.button_change_states[ButtonType.decelCruise]["enabled"]:
       return
-    if toyota_dial_from_canonical(CS.vEgo * CV.MS_TO_KPH) > LONG_MINUS_ZERO_BELOW_KPH:
-      return  # faster than 60 on the speedometer: a long press only moves the PCM's number, as before
+    if self.v_cruise_cluster_kph > LONG_MINUS_ZERO_BELOW_KPH + 0.05:
+      return  # set number above 60: a long press only moves the PCM's number, as before
     delta_kph = 0. - self.v_cruise_cluster_kph
     if CS.gasPressed:
       delta_kph = max(delta_kph, CS.vEgo * CV.MS_TO_KPH - self.v_cruise_kph)
