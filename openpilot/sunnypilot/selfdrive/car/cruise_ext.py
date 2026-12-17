@@ -274,8 +274,9 @@ class VCruiseHelperSP:
     target 0 and stays there however long - stays held (port of dpcr toyota_set_speed.repeat_long_minus, owner
     2026-11-17; on tncrb 2026-12-17: "the long press of - does not go to zero, bring that over too", then: "only when
     the speed is 60 or below" - corrected by the owner on 2026-12-18: the SET speed, the number shown). The PCM's own
-    number stays what it is: the ceiling RES / + returns to. While overriding with the gas the target is never put
-    below the current speed. The release of such a press is ignored by software_pcm_short_press_sp."""
+    number stays what it is: the ceiling RES / + returns to. It depends on the set number alone: not on the car's
+    speed and not on the gas pedal (owner 2026-12-18; dpcr kept the target at the current speed while overriding).
+    The release of such a press is ignored by software_pcm_short_press_sp."""
     if self.button_timers[ButtonType.decelCruise] != self.cruise_long_press_frames + 1:
       return
     if not self.button_change_states[ButtonType.decelCruise]["enabled"]:
@@ -283,8 +284,6 @@ class VCruiseHelperSP:
     if self.v_cruise_cluster_kph > LONG_MINUS_ZERO_BELOW_KPH + 0.05:
       return  # set number above 60: a long press only moves the PCM's number, as before
     delta_kph = 0. - self.v_cruise_cluster_kph
-    if CS.gasPressed:
-      delta_kph = max(delta_kph, CS.vEgo * CV.MS_TO_KPH - self.v_cruise_kph)
     if self.v_cruise_kph > 0. and delta_kph < 0.:
       self._apply_software_pcm_cruise_delta(delta_kph, is_metric)
 
@@ -328,11 +327,13 @@ class VCruiseHelperSP:
         ref_new = CRUISE_NEAREST_FUNC[b.type.raw](ref / delta) * delta
       else:
         ref_new = ref + delta * CRUISE_INTERVAL_SIGN[b.type.raw]
-      if b.type.raw == ButtonType.decelCruise and ref <= SHORT_MINUS_ZERO_FROM_DIAL_KPH + 0.05:
+      to_zero = b.type.raw == ButtonType.decelCruise and ref <= SHORT_MINUS_ZERO_FROM_DIAL_KPH + 0.05
+      if to_zero:
         ref_new = 0.  # set number 30 or below: one short - goes straight to the stop target (dpcr 2026-11-07)
       delta_kph = ref_new - ref
-      # if SET is tapped while overriding, do not lower the target below the current speed
-      if CS.gasPressed and delta_kph < 0.:
+      # if SET is tapped while overriding, do not lower the target below the current speed - except the step to 0,
+      # which depends on the set number alone (owner 2026-12-18)
+      if CS.gasPressed and delta_kph < 0. and not to_zero:
         delta_kph = max(delta_kph, CS.vEgo * CV.MS_TO_KPH - self.v_cruise_kph)
       self._apply_software_pcm_cruise_delta(delta_kph, is_metric)
     return True

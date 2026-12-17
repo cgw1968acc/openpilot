@@ -247,21 +247,37 @@ class TestToyotaStopTarget(unittest.TestCase):
     self.assertGreater(self.helper.v_cruise_cluster_kph, start - 5.01)
     self.assertLess(self.helper.v_cruise_cluster_kph, start)
 
-  def test_long_minus_while_on_the_gas_does_not_go_below_the_speed(self):
-    self.engage_with_set()
+  def on_gas(self):
     plain_cs = self.cs
 
     def cs_on_gas(events=()):
       CS = plain_cs(events)
       CS.gasPressed = True
       return CS
-    for _ in range(6):
-      self.tap(ButtonType.decelCruise, hold_frames=3)                      # set number 60 (canonical ~53.8)
     self.cs = cs_on_gas
-    self.v_ego_kph = 50.                                                   # overriding at 50
+
+  def test_the_gas_pedal_does_not_matter_for_going_to_zero(self):
+    self.set_number(60.)
+    self.on_gas()
+    self.v_ego_kph = 50.
     self.hold(ButtonType.decelCruise, TOYOTA_VIRTUAL_CRUISE_LONG_PRESS + 20)
-    self.assertGreaterEqual(self.helper.v_cruise_kph, 50.)                 # down to about the current speed, not to 0
-    self.assertLess(self.helper.v_cruise_kph, 52.)
+    self.assertEqual(self.helper.v_cruise_kph, 0.)                         # long press on the gas: still 0
+
+    self.__dict__.pop('cs', None)
+    self.setUp()
+    self.set_number(30.)
+    self.on_gas()
+    self.v_ego_kph = 25.
+    self.tap(ButtonType.decelCruise, hold_frames=3)
+    self.assertEqual(self.helper.v_cruise_kph, 0.)                         # short press from 30 on the gas: still 0
+
+  def test_an_ordinary_minus_step_on_the_gas_still_stops_at_the_speed(self):
+    self.set_number(70.)
+    self.on_gas()
+    self.v_ego_kph = 64.                                                   # canonical target ~63.2
+    before = self.helper.v_cruise_kph
+    self.tap(ButtonType.decelCruise, hold_frames=3)
+    self.assertGreaterEqual(self.helper.v_cruise_kph, before - 0.01)
 
   def test_long_minus_above_a_set_number_of_60_leaves_the_target_alone(self):
     for number in (85., 65.):
