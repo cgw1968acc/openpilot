@@ -36,6 +36,11 @@ LANE_CHANGE_START_CURV_RATE_BP = (50. * CV.KPH_TO_MS, 100. * CV.KPH_TO_MS)  # m/
 LANE_CHANGE_START_CURV_RATE_V1 = (0.004, 0.001)              # 1/m per second at t <= 1 s, low / high speed
 LANE_CHANGE_START_CURV_RATE_V3 = (0.004, 0.003)              # 1/m per second at t >= 3 s, low / high speed
 
+# tncrb, owner 2026-12-17: off together with the lateral_path corrections (latcontrol_torque_ext.py) - above 90 km/h it
+# replaced the model's action by its planned curvature, tuned on tncr1 for the earlier model; not driven with the big
+# model. The eased curvature at the start of a lane change (above) stays.
+HIGHWAY_PLAN_CURVATURE_ENABLED = False
+
 
 def _lane_change_start_curv_rate(t: float, v_ego: float) -> float:
   t1, t3 = LANE_CHANGE_START_CURV_RATE_T
@@ -181,5 +186,7 @@ class ControlsExt(ModelStateBase):
     lane_change_state = model_v2.meta.laneChangeState
     new_desired_curvature = self.lane_change_start_rate_sp(new_desired_curvature, self.desired_curvature,
                                                            lane_change_state, v_ego)
+    if not HIGHWAY_PLAN_CURVATURE_ENABLED:
+      return new_desired_curvature
     return self.highway_plan_curvature.update(new_desired_curvature, model_v2, v_ego, model_lat_active,
                                               lane_change_state == log.LaneChangeState.off)

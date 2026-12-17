@@ -13,6 +13,17 @@ from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.gains import KP_IN
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.nnlc_blend import get_nnlc_weight
 
 
+# tncrb, owner 2026-12-17 ("because of the big model these lateral settings must be switched off first"): the whole
+# lateral_path correction chain (lane centering, low-speed lane centering, lane trim, curve outward bias, turn-exit
+# limit, low-speed straight hold, straight mode, desired-curvature jerk cap) is OFF; the controller gets the model's
+# desired curvature unchanged, as upstream. They were tuned on tncr1 for the earlier model. Route 00000055
+# 2026-12-17 21:25:16-18 (big model, left curve at 52 km/h, lane lines at probability 0.1-0.5 in a 4.3 m wide lane):
+# the low-speed lane centering +0.36, the outward bias +0.09 and the trim +0.05 m/s^2 pushed towards the outside for
+# 2.3 s exactly while the model turned in - its request of -1.31 m/s^2 reached the controller as -0.81 (37 % less),
+# the car ran over the right line and the driver corrected. (Replaying the chain on the rlog reproduces the logged
+# controller setpoint to 0.008 m/s^2 rms.) To be re-enabled one by one only after tuning against the big model.
+PATH_CORRECTIONS_ENABLED = False
+
 class LatControlTorqueExt(NeuralNetworkLateralControl, LatControlTorqueExtOverride):
   def __init__(self, lac_torque, CP, CP_SP, CI):
     NeuralNetworkLateralControl.__init__(self, lac_torque, CP, CP_SP, CI)
@@ -53,6 +64,8 @@ class LatControlTorqueExt(NeuralNetworkLateralControl, LatControlTorqueExtOverri
   def correct_desired_curvature(self, desired_curvature: float, CS, active: bool) -> float:
     """Hook called by LatControlTorque.update() before it uses the desired curvature; stock = unchanged."""
     self._v_ego = CS.vEgo
+    if not PATH_CORRECTIONS_ENABLED:
+      return desired_curvature
     return self.path_corrections.update(desired_curvature, CS, active, self.model_v2, self.set_path_correction)
 
   def update(self, CS, VM, pid, params, ff, pid_log, setpoint, measurement, calibrated_pose, roll_compensation,
