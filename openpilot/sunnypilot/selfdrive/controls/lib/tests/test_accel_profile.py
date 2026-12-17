@@ -41,3 +41,21 @@ def test_a_switch_change_moves_the_ceiling_at_rate():
   assert p.update(True, ECO, 12.) == pytest.approx(0.45) and p.profile == ECO
   up = [p.update(True, SPORT, 12.) for _ in range(20)]
   assert up[0] == pytest.approx(0.45 + RATE * DT) and up[-1] == pytest.approx(1.20)
+
+
+def test_eco_engine_off_line_only_in_eco_and_moves_at_rate():
+  from openpilot.sunnypilot.selfdrive.controls.lib.accel_profile import AccelProfile, ECO, NORMAL, SPORT, RATE, max_accel, ECO_ENGINE_OFF
+  v = 70 / 3.6
+  assert max_accel(ECO_ENGINE_OFF, 60 / 3.6) == pytest.approx(0.25, abs=1e-3)
+  assert max_accel(ECO_ENGINE_OFF, v) == pytest.approx(0.16, abs=1e-3)
+  assert max_accel(ECO_ENGINE_OFF, 80 / 3.6) == pytest.approx(0.12, abs=1e-3)
+  for p in (NORMAL, SPORT):                                  # never outside eco
+    ap = AccelProfile(0.05, 2.0)
+    assert ap.update(True, p, v, True) == ap.update(True, p, v, False) == max_accel(p, v)
+  ap = AccelProfile(0.05, 2.0)
+  assert ap.update(True, ECO, v, True) == pytest.approx(0.16, abs=1e-3)
+  outs = [ap.update(True, ECO, v, False) for _ in range(10)]   # the engine starts: up to the eco line at RATE, no step
+  assert outs[0] == pytest.approx(0.16 + RATE * 0.05, abs=1e-3)
+  assert outs[-1] == pytest.approx(max_accel(ECO, v))
+  outs = [ap.update(True, ECO, v, True) for _ in range(10)]    # and back down the same way
+  assert outs[0] == pytest.approx(max_accel(ECO, v) - RATE * 0.05, abs=1e-3) and outs[-1] == pytest.approx(0.16, abs=1e-3)

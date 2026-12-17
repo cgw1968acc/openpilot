@@ -455,6 +455,9 @@ struct CarStateSP @0xb86e6369214c01c8 {
   speedLimit @0 :Float32;
   driveModeValid @1 :Bool;
   driveModeProfile @2 :UInt8;  # 0 eco, 1 normal, 2 sport
+  engineOff @3 :Bool;      # hybrid: the combustion engine is stopped
+  engineRpm @4 :Float32;
+  hvSoc @5 :Float32;       # hybrid battery state of charge (Toyota 0x380 HV_SOC_PCT), -1 = unknown
 }
 
 struct LiveMapDataSP @0xf416ec09499d9d19 {

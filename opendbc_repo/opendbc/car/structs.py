@@ -169,3 +169,7 @@ class CarStateSP:
   # Toyota drive-mode switch (ECO / NORMAL / SPORT), see opendbc/sunnypilot/car/toyota/drive_mode.py
   driveModeValid: bool = auto_field()
   driveModeProfile: int = auto_field()  # 0 eco, 1 normal, 2 sport
+  # hybrid engine and battery (Toyota 0x1C4 / 0x380), see opendbc/sunnypilot/car/toyota/carstate_ext.py
+  engineOff: bool = auto_field()
+  engineRpm: float = auto_field()
+  hvSoc: float = auto_field()  # hybrid battery state of charge, -1 = unknown

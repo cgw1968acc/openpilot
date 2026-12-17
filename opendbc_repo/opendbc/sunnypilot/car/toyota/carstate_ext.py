@@ -76,6 +76,8 @@ CRUISE_BUTTONS_DICT = {
 }
 
 
+ENGINE_RUNNING_RPM = 300.  # hybrid: below this the engine is stopped (Corolla rlogs: 0 when off, >= 800 when on)
+
 class CarStateExt:
   def __init__(self, CP, CP_SP):
     self.CP = CP
@@ -88,6 +90,7 @@ class CarStateExt:
 
     # tnpb2 additions, called from hooks in the stock Toyota CarState (see the *_sp methods at the end)
     self.wheel_pulse = WheelPulseCreep()
+    self._hv_soc = -1.0  # last valid HYBRID_BATTERY.HV_SOC_PCT
     self.wheel_speeds_raw = [float('nan')] * 4  # WHEEL_SPEEDS as received (carState.wheelSpeeds is gone upstream)
     self.wheel_encoder = float('nan')  # SPEED (0xB4) ENCODER: wheel pulse counter, still counts below the ~0.5 km/h speed floor
     self.cruise_button = CruiseButton.none  # last raw stalk state (CLUTCH 0x361), see cruise_button_events_sp
@@ -240,6 +243,7 @@ class CarStateExt:
     ret_sp.speedLimit = self.calculate_speed_limit()
 
     # drive-mode switch for the planner's acceleration profile (GEAR_PACKET is the message the gear is read from)
+    self.hybrid_engine_sp(ret_sp, cp)
     if not self.CP.flags & ToyotaFlags.SECOC.value:
       ret_sp.driveModeValid, ret_sp.driveModeProfile = read_drive_mode(cp.vl["GEAR_PACKET"], self.CP.carFingerprint)
 
@@ -260,6 +264,23 @@ class CarStateExt:
     if not is_metric or stock_speed <= 0.0 or ui_kph < 2 * CLUSTER_MIN_KPH:
       return stock_speed
     return set_speed_target(ui_kph)
+
+  def hybrid_engine_sp(self, ret_sp, cp) -> None:
+    """engine stopped / rpm / battery state of charge of a hybrid, for the eco battery-first ceiling and EV glide
+    (accel_profile.py, ev_glide.py). A car is taken as a hybrid once it has sent a valid HYBRID_BATTERY (0x380, 5 Hz,
+    128 = not valid yet) - not from the firmware-query flag, which is not reliable on the Corolla Cross. Until then,
+    and on every other car: engineOff False, hvSoc -1, so nothing downstream changes."""
+    ret_sp.hvSoc = -1.0
+    if "HYBRID_BATTERY" not in cp.vl or "ENGINE_RPM" not in cp.vl:
+      return
+    soc = float(cp.vl["HYBRID_BATTERY"]["HV_SOC_PCT"])
+    if 0.0 < soc <= 100.0:
+      self._hv_soc = soc
+    if self._hv_soc <= 0.0 or cp.ts_nanos["ENGINE_RPM"]["RPM"] == 0:
+      return
+    ret_sp.hvSoc = self._hv_soc
+    ret_sp.engineRpm = float(cp.vl["ENGINE_RPM"]["RPM"])
+    ret_sp.engineOff = ret_sp.engineRpm < ENGINE_RUNNING_RPM and not bool(cp.vl["ENGINE_RPM"]["ENGINE_RUNNING"])
 
   def wheel_pulse_creep_sp(self, ret, cp) -> None:
     """below the ~0.5 km/h speed floor the wheel pulse counter still shows a creeping car (wheel_pulse.py)"""
@@ -310,4 +331,8 @@ class CarStateExt:
     # slow creep is not mistaken for a stop (wheel_pulse.py). Alive check skipped.
     if "SPEED" in name_to_msg:
       msgs.append(("SPEED", float('nan')))
+    # hybrid engine state (0x1C4) and battery state of charge (0x380, only hybrids send it): alive check skipped
+    for name in ("ENGINE_RPM", "HYBRID_BATTERY"):
+      if name in name_to_msg:
+        msgs.append((name, float('nan')))
     return msgs
