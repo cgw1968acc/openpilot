@@ -420,8 +420,10 @@ class SelfdriveD:
     # All events here should at least have NO_ENTRY and SOFT_DISABLE.
     num_events = len(self.events)
 
-    if self.big_model_active and big_failed:
-      self.events.add(EventName.bigModelFailed)
+    # sunnypilot hook: the small model takes over without a disengagement (bigModelFailed only warns); only a model
+    # that stays silent (modeld itself gone, 1.5 s after the failure; the normal switch pauses 0.95 s) soft disables
+    if self.big_model_active and model_unavailable and time.monotonic() > self.big_model_ready_t + 1.5:
+      self.events.add(EventName.modeldLagging)
 
     not_running = {p.name for p in self.sm['managerState'].processes if not p.running and p.shouldBeRunning}
     if self.sm.recv_frame['managerState'] and len(not_running):

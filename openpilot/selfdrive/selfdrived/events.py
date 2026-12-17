@@ -234,7 +234,11 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
   },
 
   EventName.bigModelFailed: {
-    ET.SOFT_DISABLE: soft_disable_alert("Big Model Failed"),
+    ET.WARNING: Alert(  # sunnypilot hook: big_model - the small model takes over, eased in by ModelHandover; no disengagement
+      "Big Model Failed",
+      "Small Model Took Over, Hold the Wheel",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.MID, VisualAlert.steerRequired, AudibleAlert.prompt, 4.),
     ET.PERMANENT: NormalPermanentAlert("Big Model Failed ", "MAIN off or Park to retry,\nsmall model is still available", duration=20.),  # sunnypilot hook: big_model_retry.py
   },
 
