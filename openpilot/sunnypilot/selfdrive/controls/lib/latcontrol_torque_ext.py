@@ -9,6 +9,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.nnlc.nnlc import NeuralNetworkL
 from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_ext_override import LatControlTorqueExtOverride
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.corrections import LateralPathCorrections
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.curve_bias import apply_curve_outward_bias
+from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.model_switch import SmallModelWeight
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.gains import KP_INTERP_TN, get_highway_friction_scale, \
   get_low_speed_ff_gain
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.nnlc_blend import get_nnlc_weight
@@ -23,7 +24,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.nnlc_blend import 
 # 2.3 s exactly while the model turned in - its request of -1.31 m/s^2 reached the controller as -0.81 (37 % less),
 # the car ran over the right line and the driver corrected. (Replaying the chain on the rlog reproduces the logged
 # controller setpoint to 0.008 m/s^2 rms.) To be re-enabled one by one only after tuning against the big model.
-PATH_CORRECTIONS_ENABLED = False
+# -> 2026-12-18: on for the small model only (lateral_path/model_switch.py); the big model keeps the curve bias alone.
 # The curve outward bias alone is back on (owner 2026-12-17, one hour later: "the big model ran very close to the
 # inside line in curves twice"). Route 0000005c 22:04:19-22, chain off, left curve at 60 km/h: the car followed the
 # model's request (actual lateral accel 0.1-0.2 above the setpoint) and the camera-to-inside-line distance went
@@ -32,7 +33,8 @@ PATH_CORRECTIONS_ENABLED = False
 # schedule (lateral_path/curve_bias.py: 0 at 30 km/h, 5 % at 40, 6 % at 50, 8.5 % at 60, 9 % at 70, 15.5 % from 90)
 # and does not read the lane lines, so it cannot do what the lane centering did at 21:25 (there it was 0.08-0.11 of
 # the 0.5 m/s^2 taken away). tncr1's values unchanged; to be tuned for the big model from the next drives.
-CURVE_OUTWARD_BIAS_ENABLED = True
+# -> 2026-12-18: the bias is what the big model gets; the owner's goal for it is "stay centred in curves", the size of
+# the bias is to be tuned to that from the measured offset in curves.
 
 # The low-speed feed-forward gain (x1.12 at 30-60 km/h, lateral_path/gains.py) is off. It was added on tncr1
 # (2026-10-25) because WITH the lane-line corrections the car ran wide in mountain curves. Here those corrections are
@@ -40,7 +42,7 @@ CURVE_OUTWARD_BIAS_ENABLED = True
 # lateral accel: 1.065 at 40-50 km/h and 1.064 at 50-60 against 1.03 at 60-90 where the gain is 1. In the 23:28 left
 # curve (route 00000066, 49 -> 41 km/h) the outward bias took 7 % off the model's request and the car put 8-10 % back
 # on: 0.25-0.40 m from the inside line for 15 s. Owner: "why can it not be centred" -> "do it".
-LOW_SPEED_FF_GAIN_ENABLED = False
+# -> 2026-12-18: the gain belongs to the tncr1 corrections and now follows them: small model only (ff_gain_sp).
 
 class LatControlTorqueExt(NeuralNetworkLateralControl, LatControlTorqueExtOverride):
   def __init__(self, lac_torque, CP, CP_SP, CI):
@@ -56,6 +58,7 @@ class LatControlTorqueExt(NeuralNetworkLateralControl, LatControlTorqueExtOverri
       lac_torque.pid._k_p = [INTERP_SPEEDS, KP_INTERP_TN]
     # tnpb2: corrections to the model's desired curvature (lateral_path/), applied via correct_desired_curvature()
     self.path_corrections = LateralPathCorrections(lac_torque.dt)
+    self.small_model_weight = SmallModelWeight(lac_torque.dt)  # which tune: tncr1 (small model) or the big model's line
     self.nnlc_low_speed_handover = self.tn_stock_controller
     # tnpb2: highway friction feed-forward scale (lateral_path/gains.py), applied in update_override_torque_params()
     self.hwy_friction = self.tn_stock_controller
@@ -76,15 +79,29 @@ class LatControlTorqueExt(NeuralNetworkLateralControl, LatControlTorqueExtOverri
     return changed
 
   def ff_gain_sp(self, v_ego: float) -> float:
-    """gain on the desired-lateral-accel feed-forward of the stock torque controller (lateral_path/gains.py)"""
-    return get_low_speed_ff_gain(v_ego) if (self.tn_stock_controller and LOW_SPEED_FF_GAIN_ENABLED) else 1.0
+    """gain on the desired-lateral-accel feed-forward of the stock torque controller (lateral_path/gains.py): the
+    tncr1 low-speed gain belongs to the tncr1 corrections, so it comes and goes with them (small model only)"""
+    if not self.tn_stock_controller:
+      return 1.0
+    return 1.0 + self.small_model_weight.w * (get_low_speed_ff_gain(v_ego) - 1.0)
 
   def correct_desired_curvature(self, desired_curvature: float, CS, active: bool) -> float:
-    """Hook called by LatControlTorque.update() before it uses the desired curvature; stock = unchanged."""
+    """Hook called by LatControlTorque.update() before it uses the desired curvature; stock = unchanged.
+    Small model: the tncr1 corrections. Big model: the model's line with the curve bias only. In between (FADE_T
+    after the model changed) the two are blended, see lateral_path/model_switch.py."""
     self._v_ego = CS.vEgo
-    if not PATH_CORRECTIONS_ENABLED:
-      return apply_curve_outward_bias(desired_curvature, CS.vEgo) if (CURVE_OUTWARD_BIAS_ENABLED and active) else desired_curvature
-    return self.path_corrections.update(desired_curvature, CS, active, self.model_v2, self.set_path_correction)
+    w = self.small_model_weight.update(self.model_v2, active)
+    big_model_curvature = apply_curve_outward_bias(desired_curvature, CS.vEgo) if active else desired_curvature
+    if w <= 0.0:
+      self.path_corrections.update(desired_curvature, CS, False, self.model_v2)  # keeps the chain's states reset
+      self.set_path_correction(desired_curvature, big_model_curvature, CS.vEgo)
+      return big_model_curvature
+    if w >= 1.0:
+      return self.path_corrections.update(desired_curvature, CS, active, self.model_v2, self.set_path_correction)
+    tncr1_curvature = self.path_corrections.update(desired_curvature, CS, active, self.model_v2)
+    blended = big_model_curvature + w * (tncr1_curvature - big_model_curvature)
+    self.set_path_correction(desired_curvature, blended, CS.vEgo)
+    return blended
 
   def update(self, CS, VM, pid, params, ff, pid_log, setpoint, measurement, calibrated_pose, roll_compensation,
              desired_lateral_accel, actual_lateral_accel, lateral_accel_deadzone, gravity_adjusted_lateral_accel,
