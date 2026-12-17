@@ -166,3 +166,6 @@ class CarControlSP:
 @auto_dataclass
 class CarStateSP:
   speedLimit: float = auto_field()
+  # Toyota drive-mode switch (ECO / NORMAL / SPORT), see opendbc/sunnypilot/car/toyota/drive_mode.py
+  driveModeValid: bool = auto_field()
+  driveModeProfile: int = auto_field()  # 0 eco, 1 normal, 2 sport

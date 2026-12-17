@@ -14,6 +14,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.e2e_alerts_helper import E2EAle
 from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control.smart_cruise_control import SmartCruiseControl
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist import SpeedLimitAssist
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_resolver import SpeedLimitResolver
+from openpilot.sunnypilot.selfdrive.controls.lib.accel_profile import AccelProfile
 from openpilot.sunnypilot.selfdrive.controls.lib.launch_start import LaunchStart
 from openpilot.sunnypilot.selfdrive.controls.lib.stop_hold import StopHold
 from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
@@ -47,6 +48,7 @@ class LongitudinalPlannerSP:
     self.output_v_target = 0.
     self.output_a_target = 0.
     self.stop_hold = StopHold()
+    self.accel_profile = AccelProfile(mpc.dt, 2.0)  # ceiling by the ECO / NORMAL / SPORT switch, see accel_profile.py
     self.launch_start = LaunchStart(mpc.dt)  # leave the standstill hold when the lead drives off, see launch_start.py
 
   # LongitudinalPlanner assigns this every frame: a release shorter than the debounce keeps the stop
@@ -57,6 +59,11 @@ class LongitudinalPlannerSP:
   @output_should_stop.setter
   def output_should_stop(self, should_stop: bool) -> None:
     self.stop_hold.update(should_stop)
+
+  def accel_profile_candidate_sp(self, sm: messaging.SubMaster, v_ego: float) -> tuple:
+    """one more candidate for the planner's 'lowest wins' list: the drive-mode acceleration ceiling"""
+    cs_sp = sm['carStateSP']
+    return self.accel_profile.update(cs_sp.driveModeValid, cs_sp.driveModeProfile, v_ego), LongitudinalPlanSource.cruise, False
 
   def update_targets(self, sm: messaging.SubMaster, v_ego: float, a_ego: float, v_cruise: float) -> tuple[float, float]:
     CS = sm['carState']

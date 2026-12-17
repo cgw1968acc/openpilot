@@ -11,6 +11,8 @@ from opendbc.car import Bus, create_button_events, structs
 from opendbc.car.carlog import carlog
 from opendbc.can.parser import CANParser
 from opendbc.car.common.conversions import Conversions as CV
+from opendbc.car.toyota.values import ToyotaFlags
+from opendbc.sunnypilot.car.toyota.drive_mode import read_drive_mode
 from opendbc.sunnypilot.car.toyota.enhanced_bsm import EnhancedBsmCarState
 from opendbc.sunnypilot.car.toyota.values import ToyotaFlagsSP
 from opendbc.sunnypilot.car.toyota.wheel_pulse import WheelPulseCreep
@@ -236,6 +238,10 @@ class CarStateExt:
     # Update traffic signals and speed limit
     self.update_traffic_signals(cp_cam)
     ret_sp.speedLimit = self.calculate_speed_limit()
+
+    # drive-mode switch for the planner's acceleration profile (GEAR_PACKET is the message the gear is read from)
+    if not self.CP.flags & ToyotaFlags.SECOC.value:
+      ret_sp.driveModeValid, ret_sp.driveModeProfile = read_drive_mode(cp.vl["GEAR_PACKET"], self.CP.carFingerprint)
 
   def cluster_hyst_gap_sp(self, stock_gap: float) -> float:
     return CLUSTER_HYST_KPH * CV.KPH_TO_MS
