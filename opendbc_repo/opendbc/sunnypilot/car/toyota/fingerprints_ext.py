@@ -1,8 +1,26 @@
 from opendbc.car.structs import CarParams
+from opendbc.car.toyota.values import CAR
 
 Ecu = CarParams.Ecu
 
 FW_VERSIONS_EXT = {
+  # Corolla Cross Hybrid, Taiwan market (VIN RKLKCAAG..., 2026 firmware query on the comma four): none of its engine,
+  # EPS, ABS and camera versions were in the table, so the car came up as MOCK / dashcam mode unless the platform was
+  # fixed by hand. The radar version (8821F3301400) is already listed upstream.
+  CAR.TOYOTA_COROLLA_TSS2: {
+    (Ecu.engine, 0x700, None): [
+      b'\x02896630A67000\x00\x00\x00\x008966A4703000\x00\x00\x00\x00',
+    ],
+    (Ecu.eps, 0x7a1, None): [
+      b'8965B16210\x00\x00\x00\x00\x00\x00',
+    ],
+    (Ecu.abs, 0x7b0, None): [
+      b'F152616070\x00\x00\x00\x00\x00\x00',
+    ],
+    (Ecu.fwdCamera, 0x750, 0x6d): [
+      b'\x028646F1619000\x00\x00\x00\x008646G2601400\x00\x00\x00\x00',
+    ],
+  },
 }
 
 
