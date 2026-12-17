@@ -224,6 +224,8 @@ class CarController(CarControllerBase, GasInterceptorCarController):
 
         # internal PCM gas command can get stuck unwinding from negative accel so we apply a generous rate limit
         pcm_accel_cmd = actuators.accel
+        # sunnypilot hook: at standstill the held brake is let go at once when the plan starts (launch_start.py); the drive side keeps the wind-up limit
+        self.prev_accel = min(pcm_accel_cmd, 0.0) if CS.out.standstill and self.prev_accel < 0.0 and pcm_accel_cmd > self.prev_accel else self.prev_accel
         if CC.longActive:
           pcm_accel_cmd = rate_limit(pcm_accel_cmd, self.prev_accel, ACCEL_WINDDOWN_LIMIT, ACCEL_WINDUP_LIMIT)
         self.prev_accel = pcm_accel_cmd
