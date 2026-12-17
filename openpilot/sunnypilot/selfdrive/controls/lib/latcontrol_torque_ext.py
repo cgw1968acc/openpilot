@@ -34,6 +34,14 @@ PATH_CORRECTIONS_ENABLED = False
 # the 0.5 m/s^2 taken away). tncr1's values unchanged; to be tuned for the big model from the next drives.
 CURVE_OUTWARD_BIAS_ENABLED = True
 
+# The low-speed feed-forward gain (x1.12 at 30-60 km/h, lateral_path/gains.py) is off. It was added on tncr1
+# (2026-10-25) because WITH the lane-line corrections the car ran wide in mountain curves. Here those corrections are
+# off and it does the opposite: routes 00000055-66 (2026-12-17), steady curve, no driver torque, actual / setpoint
+# lateral accel: 1.065 at 40-50 km/h and 1.064 at 50-60 against 1.03 at 60-90 where the gain is 1. In the 23:28 left
+# curve (route 00000066, 49 -> 41 km/h) the outward bias took 7 % off the model's request and the car put 8-10 % back
+# on: 0.25-0.40 m from the inside line for 15 s. Owner: "why can it not be centred" -> "do it".
+LOW_SPEED_FF_GAIN_ENABLED = False
+
 class LatControlTorqueExt(NeuralNetworkLateralControl, LatControlTorqueExtOverride):
   def __init__(self, lac_torque, CP, CP_SP, CI):
     NeuralNetworkLateralControl.__init__(self, lac_torque, CP, CP_SP, CI)
@@ -69,7 +77,7 @@ class LatControlTorqueExt(NeuralNetworkLateralControl, LatControlTorqueExtOverri
 
   def ff_gain_sp(self, v_ego: float) -> float:
     """gain on the desired-lateral-accel feed-forward of the stock torque controller (lateral_path/gains.py)"""
-    return get_low_speed_ff_gain(v_ego) if self.tn_stock_controller else 1.0
+    return get_low_speed_ff_gain(v_ego) if (self.tn_stock_controller and LOW_SPEED_FF_GAIN_ENABLED) else 1.0
 
   def correct_desired_curvature(self, desired_curvature: float, CS, active: bool) -> float:
     """Hook called by LatControlTorque.update() before it uses the desired curvature; stock = unchanged."""
