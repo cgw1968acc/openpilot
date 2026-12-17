@@ -52,6 +52,22 @@ class TestAutoBrakeHoldCarController(unittest.TestCase):
       ctrl.update(cs, i, None)
       self.assertFalse(ctrl.active)
 
+  def test_creeping_under_the_speed_floor_is_not_standing(self, mock_create):
+    # wheel speeds read zero below ~0.5 km/h; the wheel pulse counter still sees the car move: no hold until it stands
+    ctrl = self._make()
+    cs = FakeCarState(brake_pressed=False)
+    cs.wheel_creep_v = 0.1
+    for i in range(BRAKE_HOLD_ALLOWED_TIMER + 20):
+      ctrl.update(cs, i, None)
+    self.assertFalse(ctrl.active)
+    cs.wheel_creep_v = 0.0
+    for i in range(BRAKE_HOLD_ALLOWED_TIMER + 1):
+      ctrl.update(cs, 100 + i, None)
+    self.assertTrue(ctrl.active)
+    cs.wheel_creep_v = 0.1   # one pulse step while holding (slope) does not drop an active hold
+    ctrl.update(cs, 200, None)
+    self.assertTrue(ctrl.active)
+
   def test_engages_after_timer_once_brake_released(self, mock_create):
     ctrl = self._make()
     cs = FakeCarState(brake_pressed=False)

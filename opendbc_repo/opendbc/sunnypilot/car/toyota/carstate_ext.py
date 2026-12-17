@@ -269,6 +269,7 @@ class CarStateExt:
       self.wheel_encoder = float(cp.vl["SPEED"]["ENCODER"])
     # brake force of the previous frame (parsed later in the stock update); nan when not parsed -> unchanged behaviour
     creep_v = self.wheel_pulse.update(self.wheel_encoder, abs(ret.vEgoRaw) < 1e-3, getattr(self, "brake_force", float('nan')))
+    self.wheel_creep_v = creep_v  # auto_brake_hold.py: a car still creeping under the speed floor is not standing
     if creep_v > 0.0:
       ret.vEgoRaw = creep_v
       ret.vEgo = max(ret.vEgo, creep_v)

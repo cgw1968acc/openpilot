@@ -163,6 +163,9 @@ class AutoBrakeHoldCarController(AutoBrakeHold):
 
   def update(self, CS: structs.CarState, frame: int, packer, pitch_deg: float = FLAT_PITCH_DEG) -> list:
     wheels_zero = all(abs(w) < 1e-3 for w in CS.wheel_speeds_raw)  # panda's vehicle_moving == false (nan = not zero)
+    # tncrb: upstream's standstill is now 'all wheel speeds zero', which reads zero below ~0.5 km/h; as on tncr1 /
+    # dpcr the wheel pulse counter (carstate_ext.wheel_pulse_creep_sp) must agree that the car stands
+    standstill = CS.out.standstill and getattr(CS, "wheel_creep_v", 0.0) == 0.0
     relay_blocked = (wheels_zero and CS.out.cruiseState.available and not CS.out.cruiseState.enabled and
                       not CS.out.gasPressed)
     # before engagement the car must really stand (wheel pulse standstill); an ACTIVE hold persists for as long as the
@@ -170,7 +173,7 @@ class AutoBrakeHoldCarController(AutoBrakeHold):
     # fresh press, or never engaged) ends its episode as soon as the pulse counter shows the car moving: route 000000ee
     # 2026-10-03 11:55 - hold, fresh press (released), the car crept ~1 km/h to the next stop with the wheel speeds
     # still reading zero, and the "released" flag carried over, so the second stop was never held.
-    hold_allowed = relay_blocked and CS.out.gearShifter not in DISALLOWED_GEARS and (CS.out.standstill or self.active)
+    hold_allowed = relay_blocked and CS.out.gearShifter not in DISALLOWED_GEARS and (standstill or self.active)
 
     if hold_allowed:
       # only a fresh press releases hold - the press that caused the stop is already reflected in
