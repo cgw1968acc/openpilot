@@ -210,7 +210,7 @@ class TestToyotaStopTarget(unittest.TestCase):
     for _ in range(25):
       self.tap(ButtonType.decelCruise, hold_frames=3)
       seen.append(self.helper.v_cruise_cluster_kph)
-    self.assertEqual([s for s in seen if s <= 30.][:7], [30., 25., 20., 15., 10., 5., 0.])
+    self.assertEqual([s for s in seen if s <= 30.][:3], [30., 0., 0.])  # owner 2026-12-18: from 30 straight to 0
 
   def hold(self, button, frames):
     self.step(events=[(button, True)])
@@ -223,6 +223,7 @@ class TestToyotaStopTarget(unittest.TestCase):
 
   def test_long_minus_goes_straight_to_zero(self):
     self.engage_with_set()
+    self.v_ego_kph = 50.                                                   # 55.9 on the speedometer
     start = self.helper.v_cruise_cluster_kph
     seen = self.hold(ButtonType.decelCruise, TOYOTA_VIRTUAL_CRUISE_LONG_PRESS + 60)
     self.assertEqual(seen[TOYOTA_VIRTUAL_CRUISE_LONG_PRESS - 5], start)   # nothing during the first second
@@ -248,13 +249,34 @@ class TestToyotaStopTarget(unittest.TestCase):
       CS.gasPressed = True
       return CS
     self.cs = cs_on_gas
-    self.v_ego_kph = 60.                                                   # overriding, 60 under a target of ~78
+    self.v_ego_kph = 50.                                                   # overriding, 50 under a target of ~78
     self.hold(ButtonType.decelCruise, TOYOTA_VIRTUAL_CRUISE_LONG_PRESS + 20)
-    self.assertGreaterEqual(self.helper.v_cruise_kph, 60.)                 # down to about the current speed, not to 0
-    self.assertLess(self.helper.v_cruise_kph, 62.)
+    self.assertGreaterEqual(self.helper.v_cruise_kph, 50.)                 # down to about the current speed, not to 0
+    self.assertLess(self.helper.v_cruise_kph, 52.)
+
+  def test_long_minus_above_60_leaves_the_target_alone(self):
+    self.engage_with_set()
+    target = self.helper.v_cruise_kph
+    for v in (80., 55.):                                                   # 55 true = 61.3 on the speedometer
+      self.v_ego_kph = v
+      self.hold(ButtonType.decelCruise, TOYOTA_VIRTUAL_CRUISE_LONG_PRESS + 60)
+      self.assertEqual(self.helper.v_cruise_kph, target)
+    self.v_ego_kph = 53.                                                   # 59.1 on the speedometer
+    self.hold(ButtonType.decelCruise, TOYOTA_VIRTUAL_CRUISE_LONG_PRESS + 60)
+    self.assertEqual(self.helper.v_cruise_kph, 0.)
+
+  def test_short_minus_from_30_goes_straight_to_zero(self):
+    self.engage_with_set()
+    seen = []
+    for _ in range(16):
+      self.tap(ButtonType.decelCruise, hold_frames=3)
+      seen.append(self.helper.v_cruise_cluster_kph)
+    self.assertEqual(seen[:13], [85., 80., 75., 70., 65., 60., 55., 50., 45., 40., 35., 30., 0.])
+    self.assertEqual(set(seen[13:]), {0.})
 
   def test_long_res_from_zero_returns_to_the_ceiling(self):
     self.engage_with_set()
+    self.v_ego_kph = 40.
     self.hold(ButtonType.decelCruise, TOYOTA_VIRTUAL_CRUISE_LONG_PRESS + 20)
     self.assertEqual(self.helper.v_cruise_kph, 0.)
     self.hold(ButtonType.accelCruise, TOYOTA_VIRTUAL_CRUISE_LONG_PRESS + 20)

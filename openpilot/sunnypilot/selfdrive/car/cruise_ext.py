@@ -54,6 +54,12 @@ TOYOTA_DIAL_OFFSET_KPH = 2.53  # 2.73 measured; -0.2 on 2026-09-26 so the dial s
 # increment underneath that ceiling (findings14 §15, tncr18 47f4349310).
 
 
+# Owner 2026-12-18 00:30 on tncrb: "a long press of - goes to zero when the speed is 60 or below, and at 30 a short
+# press of - goes to zero as well."
+LONG_MINUS_ZERO_BELOW_KPH = 60.       # the car's speed on the speedometer: a long press of - goes to 0 at or below this
+SHORT_MINUS_ZERO_FROM_DIAL_KPH = 30.  # the set number: one short - from here or below goes straight to 0
+
+
 def toyota_dial_from_canonical(kph: float) -> float:
   if kph <= 0.0:
     return 0.0  # the stop target (set speed 0) shows 0
@@ -265,14 +271,17 @@ class VCruiseHelperSP:
 
   def long_minus_to_zero_sp(self, CS, is_metric) -> None:
     """Software set speed (Toyota): once - has been held past a short press (1 s) the target goes straight to the stop
-    target 0, at any speed, and stays there however long - stays held (port of dpcr toyota_set_speed.repeat_long_minus,
-    owner 2026-11-17; on tncrb 2026-12-17: "the long press of - does not go to zero, bring that over too"). The PCM's own
+    target 0 and stays there however long - stays held (port of dpcr toyota_set_speed.repeat_long_minus, owner
+    2026-11-17; on tncrb 2026-12-17: "the long press of - does not go to zero, bring that over too", then: "only when
+    the speed is 60 or below" - the car's own speed on the speedometer scale, read at that moment). The PCM's own
     number stays what it is: the ceiling RES / + returns to. While overriding with the gas the target is never put
     below the current speed. The release of such a press is ignored by software_pcm_short_press_sp."""
     if self.button_timers[ButtonType.decelCruise] != self.cruise_long_press_frames + 1:
       return
     if not self.button_change_states[ButtonType.decelCruise]["enabled"]:
       return
+    if toyota_dial_from_canonical(CS.vEgo * CV.MS_TO_KPH) > LONG_MINUS_ZERO_BELOW_KPH:
+      return  # faster than 60 on the speedometer: a long press only moves the PCM's number, as before
     delta_kph = 0. - self.v_cruise_cluster_kph
     if CS.gasPressed:
       delta_kph = max(delta_kph, CS.vEgo * CV.MS_TO_KPH - self.v_cruise_kph)
@@ -319,6 +328,8 @@ class VCruiseHelperSP:
         ref_new = CRUISE_NEAREST_FUNC[b.type.raw](ref / delta) * delta
       else:
         ref_new = ref + delta * CRUISE_INTERVAL_SIGN[b.type.raw]
+      if b.type.raw == ButtonType.decelCruise and ref <= SHORT_MINUS_ZERO_FROM_DIAL_KPH + 0.05:
+        ref_new = 0.  # set number 30 or below: one short - goes straight to the stop target (dpcr 2026-11-07)
       delta_kph = ref_new - ref
       # if SET is tapped while overriding, do not lower the target below the current speed
       if CS.gasPressed and delta_kph < 0.:
