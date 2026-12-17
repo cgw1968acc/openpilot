@@ -9,6 +9,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.nnlc.nnlc import NeuralNetworkL
 from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_ext_override import LatControlTorqueExtOverride
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.corrections import LateralPathCorrections
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.curve_bias import apply_curve_outward_bias
+from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.big_model_centering import InsidePullOut, tightness_bias
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.model_switch import SmallModelWeight
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.gains import KP_INTERP_TN, get_highway_friction_scale, \
   get_low_speed_ff_gain
@@ -59,6 +60,7 @@ class LatControlTorqueExt(NeuralNetworkLateralControl, LatControlTorqueExtOverri
     # tnpb2: corrections to the model's desired curvature (lateral_path/), applied via correct_desired_curvature()
     self.path_corrections = LateralPathCorrections(lac_torque.dt)
     self.small_model_weight = SmallModelWeight(lac_torque.dt)  # which tune: tncr1 (small model) or the big model's line
+    self.inside_pull_out = InsidePullOut(lac_torque.dt)  # big model: keeps off the inside line in curves
     self.nnlc_low_speed_handover = self.tn_stock_controller
     # tnpb2: highway friction feed-forward scale (lateral_path/gains.py), applied in update_override_torque_params()
     self.hwy_friction = self.tn_stock_controller
@@ -85,13 +87,24 @@ class LatControlTorqueExt(NeuralNetworkLateralControl, LatControlTorqueExtOverri
       return 1.0
     return 1.0 + self.small_model_weight.w * (get_low_speed_ff_gain(v_ego) - 1.0)
 
+  def big_model_curvature_sp(self, desired_curvature: float, CS, active: bool, in_use: bool) -> float:
+    """What the big model's request becomes: the speed-scheduled curve bias, the extra bias for a tight slow curve and
+    the pull-out from the inside line (lateral_path/big_model_centering.py). All three only reduce the turn-in."""
+    if not active:
+      self.inside_pull_out.update(desired_curvature, CS.vEgo, None, False)
+      return desired_curvature
+    curvature = apply_curve_outward_bias(desired_curvature, CS.vEgo) * (1.0 - tightness_bias(desired_curvature, CS.vEgo))
+    lane_changing = self.model_v2 is not None and self.model_v2.meta.laneChangeState != 0
+    allowed = in_use and not (CS.steeringPressed or CS.leftBlinker or CS.rightBlinker or lane_changing)
+    return self.inside_pull_out.update(curvature, CS.vEgo, self.model_v2, allowed)
+
   def correct_desired_curvature(self, desired_curvature: float, CS, active: bool) -> float:
     """Hook called by LatControlTorque.update() before it uses the desired curvature; stock = unchanged.
     Small model: the tncr1 corrections. Big model: the model's line with the curve bias only. In between (FADE_T
     after the model changed) the two are blended, see lateral_path/model_switch.py."""
     self._v_ego = CS.vEgo
     w = self.small_model_weight.update(self.model_v2, active)
-    big_model_curvature = apply_curve_outward_bias(desired_curvature, CS.vEgo) if active else desired_curvature
+    big_model_curvature = self.big_model_curvature_sp(desired_curvature, CS, active, w < 1.0)
     if w <= 0.0:
       self.path_corrections.update(desired_curvature, CS, False, self.model_v2)  # keeps the chain's states reset
       self.set_path_correction(desired_curvature, big_model_curvature, CS.vEgo)
