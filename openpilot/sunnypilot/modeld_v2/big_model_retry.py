@@ -21,25 +21,74 @@ that tinygrad holds in an error state from inside the process that must not stop
 the failing hardware on the bench.
 
   failed (once)        -> armed
-  armed, Park for PARK_T, openpilot not engaged -> request one cycle, disarmed (the new modeld starts clean)
+  armed, openpilot fully disengaged for RECOVER_T -> recover_in_place() once; success: big model back, disarmed
+  still armed, Park for PARK_T, openpilot not engaged -> request one cycle, disarmed (the new modeld starts clean)
 A failure of the load after the cycle is stock's business (its own single retry, then the small model).
 """
-PARK_T = 2.0  # s in Park before the cycle is requested
+from openpilot.common.swaglog import cloudlog
+
+PARK_T = 2.0     # s in Park before the cycle is requested
+RECOVER_T = 0.5  # s with openpilot fully disengaged before the in-place recovery is tried
+
+
+def recover_in_place(big_model) -> bool:
+  """
+  Bring the failed big model back inside the running modeld, no reload (owner 2026-12-17: "I want B", the automatic
+  way; tested first with the car parked at the roadside).
+
+  tinygrad's own hang recovery for this GPU (ops_amd: reset the compute engine, re-init SDMA, clear the link's error
+  word, reset the USB transfers) and then the model's own warmup: one run on dummy frames, which raises if the GPU
+  reports an error or the output is not finite, and which clears the recurrent inputs. The weights stay in the GPU's
+  memory, so this takes a fraction of a second instead of the 10 s load.
+
+  It runs in modeld's main thread on purpose: tinygrad is not thread-safe and the small model runs in this thread.
+  The model output can pause for as long as this takes, so the caller only asks for it while openpilot is fully
+  disengaged (after a failure it is: bigModelFailed is a soft disable).
+  It cannot help if the GPU lost its state (power dip that reset it): then the warmup fails and the Park cycle
+  below stays armed.
+  """
+  try:
+    from tinygrad import Device
+    dev = Device[big_model.DEV]
+    if getattr(dev, "can_recover", False):
+      dev.iface._collect_interrupts(reset=True)
+    big_model.warmup()
+    return True
+  except Exception:
+    cloudlog.exception("big model in-place recovery failed")
+    return False
 
 
 class BigModelRetry:
   def __init__(self, dt: float):
     self.dt = dt
     self.armed = False
+    self.tried = False
+    self.idle_t = 0.0
     self.park_t = 0.0
 
   def failed(self) -> None:
     self.armed = True
+    self.tried = False
+    self.idle_t = 0.0
     self.park_t = 0.0
 
+  def recover_due(self, disengaged: bool) -> bool:
+    """True exactly once per failure: try the in-place recovery now"""
+    if not self.armed or self.tried:
+      return False
+    self.idle_t = self.idle_t + self.dt if disengaged else 0.0
+    if self.idle_t < RECOVER_T:
+      return False
+    self.tried = True
+    return True
+
+  def recovered(self) -> None:
+    self.armed = False
+
   def update(self, in_park: bool, engaged: bool) -> bool:
-    """True exactly once: request the onroad cycle now"""
-    if not self.armed:
+    """True exactly once: request the onroad cycle now (only after the in-place recovery was tried and failed)"""
+    if not self.armed or not self.tried:
       return False
     self.park_t = self.park_t + self.dt if (in_park and not engaged) else 0.0
     if self.park_t < PARK_T:
