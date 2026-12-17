@@ -77,3 +77,13 @@ def test_recover_in_place_reports_the_warmup_result():
   good, bad = _Model(True), _Model(False)
   assert recover_in_place(good) is True and good.runs == 1
   assert recover_in_place(bad) is False and bad.runs == 1
+
+
+def test_main_off_requests_the_cycle_while_driving():
+  r = BigModelRetry(DT)
+  assert not any(r.update(False, False, True) for _ in range(200))   # MAIN off without a failure: nothing
+  failed(r)
+  assert not any(r.update(False, False, False) for _ in range(200))  # driving on with MAIN on: nothing
+  assert not any(r.update(False, True, True) for _ in range(200))    # still steering: nothing
+  out = [r.update(False, False, True) for _ in range(100)]
+  assert out.count(True) == 1 and abs(out.index(True) - PARK_T / DT) <= 1

@@ -23,11 +23,16 @@ the failing hardware on the bench.
   failed (once)        -> armed
   armed, openpilot fully disengaged for RECOVER_T -> recover_in_place() once; success: big model back, disarmed
   still armed, Park for PARK_T, openpilot not engaged -> request one cycle, disarmed (the new modeld starts clean)
+The same cycle is requested when the driver switches the cruise MAIN off for PARK_T (owner 2026-12-17: "the big
+model came back after the update restarted openpilot - so let me switch MAIN off and have it restart"). With MAIN
+off openpilot controls nothing and the driver is driving, so nothing is taken away by the cycle; it is what
+tn_autoupdate already does when it installs in Drive with MAIN off. No need to stop the car.
+
 A failure of the load after the cycle is stock's business (its own single retry, then the small model).
 """
 from openpilot.common.swaglog import cloudlog
 
-PARK_T = 2.0     # s in Park before the cycle is requested
+PARK_T = 2.0     # s in Park, or with the cruise MAIN switch off, before the cycle is requested
 RECOVER_T = 0.5  # s with openpilot fully disengaged before the in-place recovery is tried
 
 
@@ -86,11 +91,11 @@ class BigModelRetry:
   def recovered(self) -> None:
     self.armed = False
 
-  def update(self, in_park: bool, engaged: bool) -> bool:
+  def update(self, in_park: bool, engaged: bool, main_off: bool = False) -> bool:
     """True exactly once: request the onroad cycle now (only after the in-place recovery was tried and failed)"""
     if not self.armed or not self.tried:
       return False
-    self.park_t = self.park_t + self.dt if (in_park and not engaged) else 0.0
+    self.park_t = self.park_t + self.dt if ((in_park or main_off) and not engaged) else 0.0
     if self.park_t < PARK_T:
       return False
     self.armed = False

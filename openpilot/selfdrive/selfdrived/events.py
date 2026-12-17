@@ -235,7 +235,7 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
 
   EventName.bigModelFailed: {
     ET.SOFT_DISABLE: soft_disable_alert("Big Model Failed"),
-    ET.PERMANENT: NormalPermanentAlert("Big Model Failed ", "Shift to Park to retry,\nsmall model is still available", duration=20.),  # sunnypilot hook: big_model_retry.py
+    ET.PERMANENT: NormalPermanentAlert("Big Model Failed ", "MAIN off or Park to retry,\nsmall model is still available", duration=20.),  # sunnypilot hook: big_model_retry.py
   },
 
   EventName.lateralManeuver: {

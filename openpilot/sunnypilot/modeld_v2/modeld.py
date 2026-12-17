@@ -432,8 +432,9 @@ def main(demo=False):
         params.put_bool("ChestnutActive", True)
         if chestnut_state is not None:
           chestnut_state.big = True
-    if big_model_retry.update(sm["carState"].gearShifter == car.CarState.GearShifter.park, sm["carControl"].enabled):  # sunnypilot hook
-      cloudlog.warning("big model failed earlier, car in park: cycling onroad to reload it")
+    if big_model_retry.update(sm["carState"].gearShifter == car.CarState.GearShifter.park, sm["carControl"].enabled or sm["carControl"].latActive,
+                              not sm["carState"].cruiseState.available):  # sunnypilot hook
+      cloudlog.warning("big model failed earlier, car in park or MAIN off: cycling onroad to reload it")
       params.put_bool("OnroadCycleRequested", True)
     if sm.frame % 60 == 0:
       model.lat_delay = get_lat_delay(params, sm["lateralDelay"].lateralDelay)
