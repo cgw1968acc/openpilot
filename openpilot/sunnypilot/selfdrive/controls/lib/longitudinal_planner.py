@@ -15,6 +15,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control.smart_crui
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist import SpeedLimitAssist
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_resolver import SpeedLimitResolver
 from openpilot.sunnypilot.selfdrive.controls.lib.accel_profile import AccelProfile, ECO
+from openpilot.sunnypilot.selfdrive.controls.lib.cruise_decel import CruiseDecel
 from openpilot.sunnypilot.selfdrive.controls.lib.ev_glide import EvGlide
 from openpilot.sunnypilot.selfdrive.controls.lib.launch_start import LaunchStart
 from openpilot.sunnypilot.selfdrive.controls.lib.stop_hold import StopHold
@@ -50,6 +51,7 @@ class LongitudinalPlannerSP:
     self.output_a_target = 0.
     self.stop_hold = StopHold()
     self.accel_profile = AccelProfile(mpc.dt, 2.0)  # ceiling by the ECO / NORMAL / SPORT switch, see accel_profile.py
+    self.cruise_decel = CruiseDecel()  # deceleration to a lowered set speed by drive mode, see cruise_decel.py
     self.ev_glide = EvGlide(mpc.dt)  # eco: a light lift that lets the hybrid stop its engine, see ev_glide.py
     self.launch_start = LaunchStart(mpc.dt)  # leave the standstill hold when the lead drives off, see launch_start.py
 
@@ -72,6 +74,12 @@ class LongitudinalPlannerSP:
       cs.vEgo, cs.aEgo, cs.vCruise * CV.KPH_TO_MS, cs_sp.engineOff, cs_sp.engineRpm, cs_sp.hvSoc,
       cc.orientationNED[1] if len(cc.orientationNED) == 3 else 0.0, cs.steeringAngleDeg, sm['radarState'].leadOne)
     return (cap if glide is None else min(cap, glide)), LongitudinalPlanSource.cruise, False
+
+  def cruise_decel_sp(self, sm: messaging.SubMaster, v: float, v_cruise: float, a_min: float, a_min_default: float) -> tuple[float, float]:
+    """the cruise law's target speed and lower bound while slowing to a lowered set speed (cruise_decel.py)"""
+    cs_sp, ned = sm['carStateSP'], sm['carControl'].orientationNED
+    return self.cruise_decel.update(cs_sp.driveModeValid, cs_sp.driveModeProfile, v, v_cruise, a_min, a_min_default,
+                                    ned[1] if len(ned) == 3 else None)
 
   def update_targets(self, sm: messaging.SubMaster, v_ego: float, a_ego: float, v_cruise: float) -> tuple[float, float]:
     CS = sm['carState']

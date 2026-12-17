@@ -117,6 +117,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration + curve_offset
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
+    v_cruise, a_cruise_min = self.cruise_decel_sp(sm, self.v_desired_filter.x, v_cruise, a_cruise_min, A_CRUISE_MIN)  # sunnypilot hook: decel to a lowered set speed
     self.a_cruise = get_cruise_accel(v_cruise, self.v_desired_filter.x, self.a_cruise, prev_output_a_target, self.dt, a_cruise_min)
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
 
