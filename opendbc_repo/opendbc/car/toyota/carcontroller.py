@@ -12,6 +12,7 @@ from opendbc.car.toyota.values import CAR, NO_STOP_TIMER_CAR, TSS2_CAR, \
                                         CarControllerParams, ToyotaFlags
 from opendbc.can import CANPacker
 
+from opendbc.sunnypilot.car.toyota.brake_onset import BrakeOnsetShaper
 from opendbc.sunnypilot.car.toyota.auto_brake_hold import AutoBrakeHoldCarController
 from opendbc.sunnypilot.car.toyota.enhanced_bsm import EnhancedBsmCarController
 from opendbc.sunnypilot.car.toyota.gas_interceptor import GasInterceptorCarController
@@ -88,6 +89,7 @@ class CarController(CarControllerBase, GasInterceptorCarController):
 
     self.enhanced_bsm = EnhancedBsmCarController()
     self.auto_brake_hold = AutoBrakeHoldCarController(CP, CP_SP)  # sunnypilot hook (tncr): auto_brake_hold.py
+    self.brake_onset = BrakeOnsetShaper(DT_CTRL * 3, -ACCEL_WINDDOWN_LIMIT / (DT_CTRL * 3))  # sunnypilot hook: brake_onset.py
 
   def update(self, CC, CC_SP, CS, now_nanos):
     actuators = CC.actuators
@@ -226,8 +228,10 @@ class CarController(CarControllerBase, GasInterceptorCarController):
         pcm_accel_cmd = actuators.accel
         # sunnypilot hook: at standstill the held brake is let go at once when the plan starts (launch_start.py); the drive side keeps the wind-up limit
         self.prev_accel = min(pcm_accel_cmd, 0.0) if CS.out.standstill and self.prev_accel < 0.0 and pcm_accel_cmd > self.prev_accel else self.prev_accel
+        # sunnypilot hook: soft first brake by speed range, see opendbc/sunnypilot/car/toyota/brake_onset.py
+        winddown = self.brake_onset.winddown_sp(pcm_accel_cmd, self.prev_accel, CC.longActive, fcw_alert, CS.out.vEgo, CC_SP.leadOne)
         if CC.longActive:
-          pcm_accel_cmd = rate_limit(pcm_accel_cmd, self.prev_accel, ACCEL_WINDDOWN_LIMIT, ACCEL_WINDUP_LIMIT)
+          pcm_accel_cmd = rate_limit(pcm_accel_cmd, self.prev_accel, winddown, ACCEL_WINDUP_LIMIT)
         self.prev_accel = pcm_accel_cmd
 
         # calculate amount of acceleration PCM should apply to reach target, given pitch.
