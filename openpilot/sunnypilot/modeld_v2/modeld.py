@@ -46,6 +46,7 @@ from openpilot.sunnypilot.modeld_v2.meta_helper import load_meta_constants
 from openpilot.sunnypilot.modeld_v2.camera_offset_helper import CameraOffsetHelper
 from openpilot.sunnypilot.modeld_v2.light_frame import get_light_warp_matrix
 from openpilot.sunnypilot.livedelay.helpers import get_lat_delay
+from openpilot.sunnypilot.modeld_v2.big_model_retry import BigModelRetry
 from openpilot.sunnypilot.modeld_v2.modeld_base import ModelStateBase
 from openpilot.sunnypilot.modeld_v2.helpers import load_model
 from openpilot.sunnypilot.modeld_v2.frame_fusion import fused_with_warp
@@ -346,6 +347,7 @@ def main(demo=False):
                   "carControl", "controlsState", "lateralDelay"])
 
   publish_state = PublishState()
+  big_model_retry = BigModelRetry(1.0 / ModelConstants.MODEL_FREQ)
   chestnut_state = ChestnutGpuState(pm, model.chestnut) if CHESTNUT else None
 
   # setup filter to track dropped frames
@@ -421,6 +423,9 @@ def main(demo=False):
     is_rhd = sm["driverMonitoringState"].isRHD
     frame_id = sm["narrowRoadCameraState"].frameId
     v_ego = max(sm["carState"].vEgo, 0.)
+    if big_model_retry.update(sm["carState"].gearShifter == car.CarState.GearShifter.park, sm["carControl"].enabled):  # sunnypilot hook
+      cloudlog.warning("big model failed earlier, car in park: cycling onroad to reload it")
+      params.put_bool("OnroadCycleRequested", True)
     if sm.frame % 60 == 0:
       model.lat_delay = get_lat_delay(params, sm["lateralDelay"].lateralDelay)
       model.PLANPLUS_CONTROL = params.get("PlanplusControl", return_default=True)
@@ -486,6 +491,7 @@ def main(demo=False):
       if not model.chestnut:
         raise
       cloudlog.exception("big model failed, fall back to small")
+      big_model_retry.failed()  # sunnypilot hook: reload it in Park, see big_model_retry.py
       params.put_bool("ChestnutActive", False)
       assert small_model is not None
       model = small_model
