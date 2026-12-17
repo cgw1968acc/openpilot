@@ -15,64 +15,62 @@ What the car did with the stock stop end, two stops behind a standing lead:
   stopped   -1.04     -0.83   ... while the wheels still turn: the brake bites again at the stop instant = the jolt
 (the second stop: -0.20 -> -0.90 at the stop instant).
 
-Owner, second version the same evening (the first one switched to a flat -0.40 at 5 kph, a step from about -1.1):
-"whatever force the system uses, from 8 kph bring it down linearly to -0.40 at 4 kph, then flat all the way to the
-stop."
+Owner, third version the same evening (v1: flat -0.40 from 5 kph, a step; v2: line 8 -> 4 kph to -0.40 then flat,
+which starts easing early and ends about 1.2 m closer to the lead):
+"let the system do all the braking; only below 5 kph start to ease it linearly. Whatever it comes to at zero, never
+leave the slope of that line. I want to see whether this changes the stopping distance less and jolts less."
 
 So, in speed:
-  at or above V_START (8 kph)   the command is returned unchanged
-  V_START .. V_FLAT (8 .. 4)    a straight line from the command the system had when the car came below V_START
-                                down to A_END at V_FLAT
-  below V_FLAT (4 kph)          A_END (-0.40), flat, until the car has been standing for HOLD_AFTER_STANDSTILL;
-                                then the stock value (the ramp to stopAccel, the force that holds the car) again
-It starts when the car is below V_START and the system asks for at least A_END; if that happens inside the band the
-line starts from that speed and that command. A lighter brake than A_END (creeping in a queue) is left alone until it
-reaches A_END. The force only ever goes down along the line: nothing is raised before the wheels stop.
+  at or above V_START (5 kph)   the command is returned unchanged
+  below V_START                 a straight line that starts at the command the system had when the car came below
+                                V_START and eases by SLOPE per m/s of speed lost (0.16 m/s^2 per kph), whatever the
+                                system asks meanwhile - not the planner's taper, not the 'stopping' ramp
+  standing                      the value the line has at 0, for HOLD_AFTER_STANDSTILL; then the stock value (the
+                                ramp to stopAccel, the force that holds the car) again
+With the two logged stops (-1.19 and -1.08 at 5 kph) the line ends at -0.39 and -0.28 and needs 1.10 / 1.15 m from
+5 kph, the stock command needed about 1.1 - 1.2 m: the stopping distance stays where it was.
+The force only goes down along the line: nothing is raised before the wheels stop.
 
 Not applied:
   - when the controller wants to accelerate (the lead moved off), the driver presses the gas, or long control is off;
-  - when this profile cannot stop the car MIN_GAP short of the lead: the distance the line and the flat part need
-    from the current speed is integrated every cycle; if the radar gap minus that is under MIN_GAP the stock command
-    is used when it brakes harder.
+  - when the line cannot stop the car: a light brake at V_START reaches zero before the car stands (-0.7 at 5 kph is
+    gone at 0.6 kph) and a hybrid creeps on. If the line is lighter than A_MIN at 0 the stock command is used;
+  - when the line cannot stop the car MIN_GAP short of the lead: the distance it needs from the current speed is
+    integrated every cycle; if the radar gap minus that is under MIN_GAP the stock command is used when it brakes
+    harder.
 """
 from openpilot.common.realtime import DT_CTRL
 
-V_START = 8.0 / 3.6          # m/s: nothing at or above this speed is changed
-V_FLAT = 4.0 / 3.6           # m/s: below this the command is A_END
-V_RELEASE = V_START + 0.3 / 3.6  # m/s: the hold ends when the car is faster than this again
-A_END = -0.40                # m/s^2
+V_START = 5.0 / 3.6          # m/s: nothing at or above this speed is changed
+V_RELEASE = V_START + 0.3 / 3.6  # m/s: the line ends when the car is faster than this again
+SLOPE = 0.16 * 3.6           # m/s^2 eased per m/s of speed lost (0.16 per kph)
+A_MIN = -0.05                # m/s^2: a line lighter than this at 0 does not stop the car -> stock command
 HOLD_AFTER_STANDSTILL = 1.0  # s standing before the stock hold force comes back
-MIN_GAP = 2.0                # m to the lead that the profile must still leave
-STEPS = 16                   # integration steps of the stopping distance in the band
+MIN_GAP = 2.0                # m to the lead that the line must still leave
+STEPS = 16                   # integration steps of the stopping distance
 
 
 class StopEndHold:
   def __init__(self):
     self.holding = False
     self.standstill_t = 0.0
-    self.v0 = V_FLAT   # where the line starts
-    self.a0 = A_END
+    self.v0 = 0.0   # where the line starts
+    self.a0 = 0.0
 
   def reset(self) -> None:
     self.holding = False
     self.standstill_t = 0.0
 
   def profile(self, v: float) -> float:
-    """the command at speed v on the line from (v0, a0) to (V_FLAT, A_END), flat below V_FLAT"""
-    if v <= V_FLAT or self.v0 <= V_FLAT:
-      return A_END
-    return A_END + (self.a0 - A_END) * (min(v, self.v0) - V_FLAT) / (self.v0 - V_FLAT)
+    """the command at speed v on the line through (v0, a0) with SLOPE"""
+    return self.a0 + SLOPE * (self.v0 - max(min(v, self.v0), 0.0))
 
   def stop_distance(self, v: float) -> float:
-    """m the profile needs from speed v: integral of u / |a(u)| over the band + the flat part"""
-    v_low = min(v, V_FLAT)
-    d = v_low * v_low / (2.0 * -A_END)
-    if v > V_FLAT:
-      du = (v - V_FLAT) / STEPS
-      for i in range(STEPS):
-        u = V_FLAT + (i + 0.5) * du
-        d += u / -self.profile(u) * du
-    return d
+    """m the line needs from speed v: integral of u / |a(u)|; inf when the line does not stop the car"""
+    if self.profile(0.0) > A_MIN:
+      return float('inf')
+    du = max(v, 0.0) / STEPS
+    return sum((i + 0.5) * du / -self.profile((i + 0.5) * du) * du for i in range(STEPS))
 
   def update(self, accel: float, v_ego: float, standstill: bool, gas_pressed: bool, long_active: bool,
              lead_gap: float | None) -> float:
@@ -85,11 +83,14 @@ class StopEndHold:
       self.holding = False
       return accel
     if not self.holding:
-      if accel > A_END:
-        return accel  # a lighter brake than A_END, e.g. creeping: untouched
+      if accel >= 0.0:
+        return accel
       self.holding = True
       self.v0, self.a0 = v_ego, accel
+    d = self.stop_distance(v_ego)
+    if d == float('inf'):
+      return accel  # the line would reach zero before the car stands: stock command
     out = self.profile(v_ego)
-    if lead_gap is not None and lead_gap - self.stop_distance(v_ego) < MIN_GAP:
-      return min(accel, out)  # too close for the profile: the stock command when it brakes harder
+    if lead_gap is not None and lead_gap - d < MIN_GAP:
+      return min(accel, out)  # too close for the line: the stock command when it brakes harder
     return out
