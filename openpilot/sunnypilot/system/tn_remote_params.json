@@ -1,0 +1,17 @@
+{
+  "note": "Corolla Cross / comma four (owner's device). Applied once per change of this file, see tn_remote_params.py.",
+  "params": {
+    "CustomAccIncrementsEnabled": true,
+    "CustomAccShortPressIncrement": 5,
+    "CustomAccLongPressIncrement": 5,
+    "CarPlatformBundle": {
+      "platform": "TOYOTA_COROLLA_TSS2",
+      "make": "Toyota",
+      "brand": "toyota",
+      "model": "Corolla Cross Hybrid (Non-US only)",
+      "year": ["2020", "2021", "2022"],
+      "package": "All",
+      "name": "Toyota Corolla Cross Hybrid (Non-US only) 2020-22"
+    }
+  }
+}

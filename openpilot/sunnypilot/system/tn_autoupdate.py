@@ -41,6 +41,7 @@ import openpilot.cereal.messaging as messaging
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
+from openpilot.sunnypilot.system import tn_remote_params
 
 FETCH_PERIOD = 60.  # s (owner 2026-10-16: fetch every minute, 5 minutes is too long)
 FIRST_FETCH_DELAY = 30.  # s after start
@@ -186,6 +187,7 @@ def main():
     params.put("UpdaterCurrentDescription", current_description())
   except Exception as e:
     cloudlog.warning(f"tn_autoupdate: description failed: {e}")
+  tn_remote_params.apply(params, enabled())  # sunnypilot hook: settings that ride along in the branch, owner's device only
   # conflated sockets: read once a second, always the newest message
   socks = {s: messaging.sub_sock(s, conflate=True) for s in ('carState', 'selfdriveState')}
   last: dict = {}
