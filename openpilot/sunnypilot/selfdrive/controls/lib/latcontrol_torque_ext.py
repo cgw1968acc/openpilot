@@ -8,6 +8,7 @@ See the LICENSE.md file in the root directory for more details.
 from openpilot.sunnypilot.selfdrive.controls.lib.nnlc.nnlc import NeuralNetworkLateralControl
 from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_ext_override import LatControlTorqueExtOverride
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.corrections import LateralPathCorrections
+from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.curve_bias import apply_curve_outward_bias
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.gains import KP_INTERP_TN, get_highway_friction_scale, \
   get_low_speed_ff_gain
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.nnlc_blend import get_nnlc_weight
@@ -23,6 +24,15 @@ from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.nnlc_blend import 
 # the car ran over the right line and the driver corrected. (Replaying the chain on the rlog reproduces the logged
 # controller setpoint to 0.008 m/s^2 rms.) To be re-enabled one by one only after tuning against the big model.
 PATH_CORRECTIONS_ENABLED = False
+# The curve outward bias alone is back on (owner 2026-12-17, one hour later: "the big model ran very close to the
+# inside line in curves twice"). Route 0000005c 22:04:19-22, chain off, left curve at 60 km/h: the car followed the
+# model's request (actual lateral accel 0.1-0.2 above the setpoint) and the camera-to-inside-line distance went
+# 1.39 -> 1.02 -> 0.50 -> 0.25 m, driver corrected; in curves it sat 0.37 m inside of the lane centre against 0.09 m
+# with the chain on (route 00000055; few samples). The bias only scales the commanded curvature down by a speed
+# schedule (lateral_path/curve_bias.py: 0 at 30 km/h, 5 % at 40, 6 % at 50, 8.5 % at 60, 9 % at 70, 15.5 % from 90)
+# and does not read the lane lines, so it cannot do what the lane centering did at 21:25 (there it was 0.08-0.11 of
+# the 0.5 m/s^2 taken away). tncr1's values unchanged; to be tuned for the big model from the next drives.
+CURVE_OUTWARD_BIAS_ENABLED = True
 
 class LatControlTorqueExt(NeuralNetworkLateralControl, LatControlTorqueExtOverride):
   def __init__(self, lac_torque, CP, CP_SP, CI):
@@ -65,7 +75,7 @@ class LatControlTorqueExt(NeuralNetworkLateralControl, LatControlTorqueExtOverri
     """Hook called by LatControlTorque.update() before it uses the desired curvature; stock = unchanged."""
     self._v_ego = CS.vEgo
     if not PATH_CORRECTIONS_ENABLED:
-      return desired_curvature
+      return apply_curve_outward_bias(desired_curvature, CS.vEgo) if (CURVE_OUTWARD_BIAS_ENABLED and active) else desired_curvature
     return self.path_corrections.update(desired_curvature, CS, active, self.model_v2, self.set_path_correction)
 
   def update(self, CS, VM, pid, params, ff, pid_log, setpoint, measurement, calibrated_pose, roll_compensation,
