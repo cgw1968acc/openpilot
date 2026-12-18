@@ -7,8 +7,8 @@ import pytest
 
 from openpilot.common.realtime import DT_CTRL
 from openpilot.sunnypilot.selfdrive.controls.lib import stop_end
-from openpilot.sunnypilot.selfdrive.controls.lib.stop_end import StopEndHold, A_MIN, V_START, HOLD_AFTER_STANDSTILL, HOLD_RATE, \
-  A_END, REL_LEAD_T, REL_T, EASE_FRAC, EASE_RATE
+from openpilot.sunnypilot.selfdrive.controls.lib.stop_end import StopEndHold, V_START, HOLD_AFTER_STANDSTILL, HOLD_RATE, \
+  A_END, REL_LEAD_T, REL_T
 
 KPH = 1 / 3.6
 
@@ -54,7 +54,7 @@ def test_released_once_in_the_last_moments_and_flat_through_the_stop():
 
 
 def test_the_release_follows_the_decel_the_car_has():
-  for a_ego, v_rel in ((-0.6, 0.6 * REL_LEAD_T), (-1.2, 1.2 * REL_LEAD_T), (-3.0, 1.39)):   # a very hard stop releases from 5 kph
+  for a_ego, v_rel in ((-0.6, 0.6 * REL_LEAD_T), (-1.2, 1.2 * REL_LEAD_T), (-5.0, 1.39)):   # only an emergency stop releases from 5 kph
     h = StopEndHold()
     v, got = 4.99 * KPH, None
     while v > 0. and got is None:
@@ -89,9 +89,8 @@ def test_a_lighter_brake_is_left_alone_then_held():
   assert run(h, -0.20, 3 * KPH) == -0.20 and run(h, -0.05, 2 * KPH) == -0.05  # creeping
   outs = [run(h, a, 2.5 * KPH, a_ego=-0.4) for a in (-0.25, -0.33, -0.45, -0.65, -1.5)]   # the stopping ramp
   assert outs == [-0.25, -0.33, -0.45, -0.45, -0.45]   # joined the ramp at -0.45 (first value past A_MIN): held there
-  outs = [run(h, -1.5, 0.5 * KPH, a_ego=-0.4) for _ in range(40)]             # the last moments: released, never firmer
-  assert outs[-1] == A_END and all(b >= a for a, b in zip(outs, outs[1:])) and outs[0] >= -0.45
-  assert A_MIN == -0.34
+  outs = [run(h, -1.5, 0.3 * KPH, a_ego=-0.4) for _ in range(40)]             # the last moments: already lighter than A_END, untouched
+  assert outs == [-0.45] * 40 and A_END < -0.45
 
 
 def test_released_for_acceleration_gas_and_long_off():
@@ -119,15 +118,3 @@ def test_too_close_fallback_is_the_only_way_the_force_rises():
   assert run(h, -1.8, 3 * KPH, gap=4.8) == -1.2               # room enough: held
   assert run(h, -1.8, 3 * KPH, gap=2.1) == -1.8               # under 2.0 m would be left -> stock, it brakes harder
   assert run(h, -0.3, 3 * KPH, gap=2.1) == -1.2               # and never lighter than the held force
-
-
-def test_held_command_is_eased_a_little_below_5_kph_and_only_releases():
-  h = StopEndHold()
-  out = [run(h, -1.25, 4.9 * KPH, a_ego=-1.25)] + [run(h, -1.5, 4.5 * KPH, a_ego=-1.25) for _ in range(60)]
-  assert out[0] == pytest.approx(-1.25 + EASE_RATE * DT_CTRL)
-  assert out[-1] == pytest.approx(-1.25 * (1 - EASE_FRAC))            # -1.15
-  d = [b - a for a, b in zip(out, out[1:])]
-  assert min(d) >= 0.0 and max(d) <= EASE_RATE * DT_CTRL + 1e-9
-  h = StopEndHold()
-  out = [run(h, -0.36, 4.9 * KPH, a_ego=-0.36) for _ in range(60)]
-  assert out[-1] == pytest.approx(A_END)                              # never past the end value

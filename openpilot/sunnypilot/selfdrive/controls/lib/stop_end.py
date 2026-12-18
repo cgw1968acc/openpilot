@@ -48,6 +48,21 @@ around 4.5-5 kph, in the third it did not, so the measured excess is no basis fo
 command is eased by EASE_FRAC of itself (0.10 m/s^2 for a -1.25 stop, 0.05 for -0.6), coming in at EASE_RATE from the
 moment the hold starts; it only ever releases, and never past A_END.
 
+Driven on d8141146 (route 00000075, 2026-12-18 12:20-12:25) - owner: "strange, it brakes harder instead, and the
+release at 1 kph is too obvious". Two of four stops went wrong, and not because of the 8 % ease:
+  12:21:30  command eased -1.20 -> -1.06 but the car slowed at -1.5 .. -1.58 from 4.8 to 3 kph (the brake does not
+            follow a small release: the ease bought nothing). The release came 0.5 s before standing by the car's own
+            decel = at 2.4 kph; 0.3 s later the brake let go with 1.0 kph left, and at a -0.34 command the car does not
+            slow at all - it ROLLED ON (+0.3 m/s^2, 1.0 -> 1.8 kph for 1.3 s) and stopped a second time.
+  12:25:09  the same, 0.7 -> 1.5 kph, standing at 2.6 m from the lead.
+A two-stage stop and a gap under 3 m are both forbidden. The stops that went well (the three of route 00000071, two
+of this one) are the ones where the car was standing when the brake let go. So:
+  - the ease is removed (EASE_FRAC 0);
+  - REL_LEAD_T 0.5 -> 0.35 s: the release is commanded one brake dead time (0.3 s) before standing, so it reaches the
+    wheels as they stop instead of before;
+  - A_END -0.34 -> -0.60: a command that still slows the car should the brake let go a moment early (-0.34 gave
+    -0.13 m/s^2 in the morning and +0.3 at noon).
+
 It starts when the car is below V_START and the system asks for at least A_MIN; a lighter brake (creeping in a queue)
 is left alone until it reaches A_MIN and is held there.
 
@@ -65,11 +80,11 @@ A_MIN = -0.34                # m/s^2: the lightest brake that is held (the owner
 HOLD_AFTER_STANDSTILL = 1.0  # s standing before the holding force is built
 HOLD_RATE = 1.0              # m/s^3 towards the stock holding force
 MIN_GAP = 2.0                # m to the lead that the held force must still leave
-A_END = -0.34                # m/s^2: the command through the stop instant (the owner's Cross value at 0 km/h)
-REL_LEAD_T = 0.5             # s before the car stands that the release is commanded (0.8 on the first cut: tail too long)
+A_END = -0.60                # m/s^2: the command through the stop instant; must still slow the car against creep
+REL_LEAD_T = 0.35            # s before the car stands that the release is commanded = one brake dead time (0.8, 0.5 before)
 REL_T = 0.2                  # s the command takes from the held value to A_END
 REL_MIN_DECEL = 0.3          # m/s^2: floor for the deceleration used in the time-to-stand estimate
-EASE_FRAC = 0.08             # share of the held command that is taken off between 5 kph and the release
+EASE_FRAC = 0.0              # share of the held command taken off below 5 kph: 0.08 was driven and bought nothing
 EASE_RATE = 0.4              # m/s^3
 
 
