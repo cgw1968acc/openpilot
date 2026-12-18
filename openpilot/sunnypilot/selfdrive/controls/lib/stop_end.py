@@ -41,6 +41,13 @@ car's decel started to fall 0.3 s later and was at -0.34 within 0.55 s - the qui
 a long light tail, which is the "eased too early" he does not want. Lead time 0.8 -> 0.5 s: commanded at 1.4 kph there,
 about 0.15 m/s left when the brake has let go.
 
+Owner on the 0.5 s version (route 00000071, three stops he called good / ideal at the very end): "no jolt at the very
+end, but from about 5 to 1 kph it feels as if it brakes a little harder - ease that stretch by the smallest amount."
+The command was flat there (-1.19 / -1.28 / -1.23). In two of the three the car slowed 0.10-0.13 harder than commanded
+around 4.5-5 kph, in the third it did not, so the measured excess is no basis for a correction. Instead the held
+command is eased by EASE_FRAC of itself (0.10 m/s^2 for a -1.25 stop, 0.05 for -0.6), coming in at EASE_RATE from the
+moment the hold starts; it only ever releases, and never past A_END.
+
 It starts when the car is below V_START and the system asks for at least A_MIN; a lighter brake (creeping in a queue)
 is left alone until it reaches A_MIN and is held there.
 
@@ -62,6 +69,8 @@ A_END = -0.34                # m/s^2: the command through the stop instant (the 
 REL_LEAD_T = 0.5             # s before the car stands that the release is commanded (0.8 on the first cut: tail too long)
 REL_T = 0.2                  # s the command takes from the held value to A_END
 REL_MIN_DECEL = 0.3          # m/s^2: floor for the deceleration used in the time-to-stand estimate
+EASE_FRAC = 0.08             # share of the held command that is taken off between 5 kph and the release
+EASE_RATE = 0.4              # m/s^3
 
 
 class StopEndHold:
@@ -101,6 +110,8 @@ class StopEndHold:
     if self.hold is not None:
       self.hold = max(min(accel, self.hold), self.hold - HOLD_RATE * DT_CTRL)  # towards the stock value, never past it
       return self.hold
+    if self.rel_rate == 0.0 and not standstill:
+      self.cmd = min(self.cmd + EASE_RATE * DT_CTRL, max(self.a0 * (1.0 - EASE_FRAC), self.cmd), max(A_END, self.cmd))
     if self.rel_rate == 0.0 and self.cmd < A_END and not standstill and \
        v_ego <= REL_LEAD_T * max(-a_ego, REL_MIN_DECEL):  # the car stands within REL_LEAD_T at its present decel
       self.rel_rate = (A_END - self.cmd) / REL_T

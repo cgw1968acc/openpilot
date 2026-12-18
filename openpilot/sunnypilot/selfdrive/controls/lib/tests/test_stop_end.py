@@ -6,10 +6,18 @@
 import pytest
 
 from openpilot.common.realtime import DT_CTRL
+from openpilot.sunnypilot.selfdrive.controls.lib import stop_end
 from openpilot.sunnypilot.selfdrive.controls.lib.stop_end import StopEndHold, A_MIN, V_START, HOLD_AFTER_STANDSTILL, HOLD_RATE, \
-  A_END, REL_LEAD_T, REL_T
+  A_END, REL_LEAD_T, REL_T, EASE_FRAC, EASE_RATE
 
 KPH = 1 / 3.6
+
+
+@pytest.fixture(autouse=True)
+def no_ease(monkeypatch, request):
+  """the hold / release tests below state exact held values: the small ease has its own test"""
+  if not request.node.name.startswith("test_held_command_is_eased"):
+    monkeypatch.setattr(stop_end, "EASE_FRAC", 0.0)
 
 
 def run(h, accel, v, standstill=False, gas=False, active=True, gap=None, a_ego=0.0):
@@ -111,3 +119,15 @@ def test_too_close_fallback_is_the_only_way_the_force_rises():
   assert run(h, -1.8, 3 * KPH, gap=4.8) == -1.2               # room enough: held
   assert run(h, -1.8, 3 * KPH, gap=2.1) == -1.8               # under 2.0 m would be left -> stock, it brakes harder
   assert run(h, -0.3, 3 * KPH, gap=2.1) == -1.2               # and never lighter than the held force
+
+
+def test_held_command_is_eased_a_little_below_5_kph_and_only_releases():
+  h = StopEndHold()
+  out = [run(h, -1.25, 4.9 * KPH, a_ego=-1.25)] + [run(h, -1.5, 4.5 * KPH, a_ego=-1.25) for _ in range(60)]
+  assert out[0] == pytest.approx(-1.25 + EASE_RATE * DT_CTRL)
+  assert out[-1] == pytest.approx(-1.25 * (1 - EASE_FRAC))            # -1.15
+  d = [b - a for a, b in zip(out, out[1:])]
+  assert min(d) >= 0.0 and max(d) <= EASE_RATE * DT_CTRL + 1e-9
+  h = StopEndHold()
+  out = [run(h, -0.36, 4.9 * KPH, a_ego=-0.36) for _ in range(60)]
+  assert out[-1] == pytest.approx(A_END)                              # never past the end value
