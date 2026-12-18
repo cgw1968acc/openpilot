@@ -26,7 +26,7 @@ def test_nothing_changes_at_or_above_5_kph():
 def test_the_force_at_5_kph_is_held_whatever_the_system_asks_until_the_last_moments():
   h = StopEndHold()
   # route 0000004c first stop: -1.22 when the car comes below 5 kph; the planner's taper and the stopping ramp after it
-  seq = [(4.9, -1.22), (4.2, -1.1), (3.8, -1.03), (3.6, -0.9)]   # at -1.22 m/s^2 the car is REL_LEAD_T from standing at 3.5 kph
+  seq = [(4.9, -1.22), (4.2, -1.1), (3.8, -1.03), (2.4, -0.9)]   # at -1.22 m/s^2 the car is REL_LEAD_T from standing at 2.2 kph
   assert [run(h, a, v * KPH, a_ego=-1.22) for v, a in seq] == [-1.22] * len(seq)   # nothing added, nothing taken away
 
 
@@ -37,7 +37,7 @@ def test_released_once_in_the_last_moments_and_flat_through_the_stop():
     out.append((v, run(h, -2.0 if v < 1.0 * KPH else -1.17, v, a_ego=-1.17)))   # the stock stopping ramp asks for more at the end
     v -= 1.17 * DT_CTRL
   first = next(i for i, (_, c) in enumerate(out) if c > -1.17)
-  assert out[first][0] == pytest.approx(REL_LEAD_T * 1.17, abs=0.02)             # 0.94 m/s = 3.4 kph
+  assert out[first][0] == pytest.approx(REL_LEAD_T * 1.17, abs=0.02)
   cmds = [c for _, c in out]
   assert all(b >= a for a, b in zip(cmds, cmds[1:]))                             # only ever released
   assert max(b - a for a, b in zip(cmds, cmds[1:])) <= (1.17 + A_END) / REL_T * DT_CTRL + 1e-9
@@ -46,7 +46,7 @@ def test_released_once_in_the_last_moments_and_flat_through_the_stop():
 
 
 def test_the_release_follows_the_decel_the_car_has():
-  for a_ego, v_rel in ((-0.6, 0.48), (-1.2, 0.96), (-2.0, 1.39)):   # a hard stop releases from 5 kph, a soft one later
+  for a_ego, v_rel in ((-0.6, 0.6 * REL_LEAD_T), (-1.2, 1.2 * REL_LEAD_T), (-3.0, 1.39)):   # a very hard stop releases from 5 kph
     h = StopEndHold()
     v, got = 4.99 * KPH, None
     while v > 0. and got is None:
@@ -81,7 +81,7 @@ def test_a_lighter_brake_is_left_alone_then_held():
   assert run(h, -0.20, 3 * KPH) == -0.20 and run(h, -0.05, 2 * KPH) == -0.05  # creeping
   outs = [run(h, a, 2.5 * KPH, a_ego=-0.4) for a in (-0.25, -0.33, -0.45, -0.65, -1.5)]   # the stopping ramp
   assert outs == [-0.25, -0.33, -0.45, -0.45, -0.45]   # joined the ramp at -0.45 (first value past A_MIN): held there
-  outs = [run(h, -1.5, 0.8 * KPH, a_ego=-0.4) for _ in range(40)]             # the last moments: released, never firmer
+  outs = [run(h, -1.5, 0.5 * KPH, a_ego=-0.4) for _ in range(40)]             # the last moments: released, never firmer
   assert outs[-1] == A_END and all(b >= a for a, b in zip(outs, outs[1:])) and outs[0] >= -0.45
   assert A_MIN == -0.34
 

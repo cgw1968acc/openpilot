@@ -35,6 +35,12 @@ REL_LEAD_T before the car stands to be FELT in the last moments:
   command goes to A_END over REL_T and stays there through the stop. It only ever releases; the stop instant has the
   command of the moment before. A held command already lighter than A_END is not touched.
 
+First road stop on v6 with REL_LEAD_T 0.8 (route 0000006f, 10:39:03, held -0.80): release commanded at 2.3 kph, the
+car's decel started to fall 0.3 s later and was at -0.34 within 0.55 s - the quick end of the fitted range - and at a
+-0.34 command the car only slows at -0.12 .. -0.15, so it crept from 1.2 to 0.7 kph for 1.3 s. Soft at the stop, but
+a long light tail, which is the "eased too early" he does not want. Lead time 0.8 -> 0.5 s: commanded at 1.4 kph there,
+about 0.15 m/s left when the brake has let go.
+
 It starts when the car is below V_START and the system asks for at least A_MIN; a lighter brake (creeping in a queue)
 is left alone until it reaches A_MIN and is held there.
 
@@ -53,7 +59,7 @@ HOLD_AFTER_STANDSTILL = 1.0  # s standing before the holding force is built
 HOLD_RATE = 1.0              # m/s^3 towards the stock holding force
 MIN_GAP = 2.0                # m to the lead that the held force must still leave
 A_END = -0.34                # m/s^2: the command through the stop instant (the owner's Cross value at 0 km/h)
-REL_LEAD_T = 0.8             # s before the car stands that the release is commanded (brake lag 0.45-0.85 s + ~0.2 s felt)
+REL_LEAD_T = 0.5             # s before the car stands that the release is commanded (0.8 on the first cut: tail too long)
 REL_T = 0.2                  # s the command takes from the held value to A_END
 REL_MIN_DECEL = 0.3          # m/s^2: floor for the deceleration used in the time-to-stand estimate
 
