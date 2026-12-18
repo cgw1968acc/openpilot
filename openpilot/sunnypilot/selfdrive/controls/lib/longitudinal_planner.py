@@ -18,6 +18,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.accel_profile import AccelProfi
 from openpilot.sunnypilot.selfdrive.controls.lib.cruise_decel import CruiseDecel
 from openpilot.sunnypilot.selfdrive.controls.lib.ev_glide import EvGlide
 from openpilot.sunnypilot.selfdrive.controls.lib.launch_start import LaunchStart
+from openpilot.sunnypilot.selfdrive.controls.lib.model_accel import model_accel_candidate
 from openpilot.sunnypilot.selfdrive.controls.lib.stop_hold import StopHold
 from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 from openpilot.sunnypilot.models.helpers import get_active_bundle
@@ -63,6 +64,13 @@ class LongitudinalPlannerSP:
   @output_should_stop.setter
   def output_should_stop(self, should_stop: bool) -> None:
     self.stop_hold.update(should_stop)
+
+  @staticmethod
+  def model_accel_candidate_sp(candidates: list, e2e_source, curve_offset: float, v_ego: float) -> list:
+    """the model's entry in the 'lowest wins' list: it counts when it asks to slow down, not when it only declines to
+    speed up (model_accel.py)"""
+    others = min(c[0] for c in candidates if c[1] != e2e_source)
+    return [(model_accel_candidate(c[0], others, curve_offset, c[2], v_ego), c[1], c[2]) if c[1] == e2e_source else c for c in candidates]
 
   def accel_profile_candidate_sp(self, sm: messaging.SubMaster, v_ego: float) -> tuple:
     """one more candidate for the planner's 'lowest wins' list: the drive-mode acceleration ceiling, and in eco the
