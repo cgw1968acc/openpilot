@@ -178,10 +178,10 @@ class ControlsExt(ModelStateBase):
     return new_desired_curvature
 
   def stop_end_accel_sp(self, accel: float, CS, long_active: bool, sm: messaging.SubMaster) -> float:
-    """stop end: the 5 kph command is held unchanged to the stop, see stop_end.py"""
+    """stop end: the 5 kph command is held, then released in the last moments before the car stands, see stop_end.py"""
     lead = sm['radarState'].leadOne
     return self.stop_end.update(accel, CS.vEgo, CS.standstill, CS.gasPressed, long_active,
-                                lead.dRel if lead.present else None)
+                                lead.dRel if lead.present else None, CS.aEgo)
 
   def desired_curvature_sp(self, new_desired_curvature: float, model_v2, v_ego: float, model_lat_active: bool) -> float:
     """sunnypilot hook after stock controlsd picks the new desired curvature: lane-change start rate, then the

@@ -25,6 +25,16 @@ So now, in speed:
                                 and nothing is taken away: the stop instant has the force of the moment before
   standing                      the same value for HOLD_AFTER_STANDSTILL, then towards the stock holding force at
                                 HOLD_RATE (1 m/s^3) instead of a step; a small re-roll during that keeps the ramp
+v6 (owner 2026-12-18, after driving v5: "the very end of the stop still has to be lighter, the jolt is still there").
+Six engaged stops on v5 (routes 00000059 .. 0000006a): the command stood at -0.86 .. -1.18 from 5 kph to standstill and
+the car was still slowing at -0.87 .. -1.03 m/s^2 when the wheels stopped - that step to 0 is the jolt. His standing
+rule for a stop end is "hold, and release only in the last ~0.2 s" (2026-12-16). The Cross brake answers late: fitted
+on the five releasing stops of route 0000004c, dead time + lag 0.45 .. 0.85 s. So the release has to be COMMANDED
+REL_LEAD_T before the car stands to be FELT in the last moments:
+  held as in v5 until the car, at the deceleration it has right now (v / -aEgo), is REL_LEAD_T from standing; then the
+  command goes to A_END over REL_T and stays there through the stop. It only ever releases; the stop instant has the
+  command of the moment before. A held command already lighter than A_END is not touched.
+
 It starts when the car is below V_START and the system asks for at least A_MIN; a lighter brake (creeping in a queue)
 is left alone until it reaches A_MIN and is held there.
 
@@ -42,6 +52,10 @@ A_MIN = -0.34                # m/s^2: the lightest brake that is held (the owner
 HOLD_AFTER_STANDSTILL = 1.0  # s standing before the holding force is built
 HOLD_RATE = 1.0              # m/s^3 towards the stock holding force
 MIN_GAP = 2.0                # m to the lead that the held force must still leave
+A_END = -0.34                # m/s^2: the command through the stop instant (the owner's Cross value at 0 km/h)
+REL_LEAD_T = 0.8             # s before the car stands that the release is commanded (brake lag 0.45-0.85 s + ~0.2 s felt)
+REL_T = 0.2                  # s the command takes from the held value to A_END
+REL_MIN_DECEL = 0.3          # m/s^2: floor for the deceleration used in the time-to-stand estimate
 
 
 class StopEndHold:
@@ -49,19 +63,22 @@ class StopEndHold:
     self.holding = False
     self.standstill_t = 0.0
     self.a0 = A_MIN   # the held command
+    self.cmd = A_MIN  # what is sent: a0, or on its way to A_END in the last moments
+    self.rel_rate = 0.0
     self.hold = None  # the command on its way to the stock holding force, once the car has stood long enough
 
   def reset(self) -> None:
     self.holding = False
     self.standstill_t = 0.0
     self.hold = None
+    self.rel_rate = 0.0
 
   def stop_distance(self, v: float) -> float:
     """m the held force needs from speed v"""
-    return v * v / (2.0 * -self.a0)
+    return v * v / (2.0 * -self.cmd)
 
   def update(self, accel: float, v_ego: float, standstill: bool, gas_pressed: bool, long_active: bool,
-             lead_gap: float | None) -> float:
+             lead_gap: float | None, a_ego: float = 0.0) -> float:
     """accel = what longcontrol asks this cycle; returns what goes to the car"""
     self.standstill_t = self.standstill_t + DT_CTRL if standstill else 0.0
     if not long_active or gas_pressed or v_ego >= (V_RELEASE if self.holding else V_START) or accel > 0.0:
@@ -72,11 +89,17 @@ class StopEndHold:
         return accel  # a lighter brake than A_MIN, e.g. creeping: untouched
       self.holding = True
       self.a0, self.hold = accel, None
+      self.cmd, self.rel_rate = accel, 0.0
     if self.hold is None and self.standstill_t >= HOLD_AFTER_STANDSTILL:
-      self.hold = self.a0
+      self.hold = self.cmd
     if self.hold is not None:
       self.hold = max(min(accel, self.hold), self.hold - HOLD_RATE * DT_CTRL)  # towards the stock value, never past it
       return self.hold
+    if self.rel_rate == 0.0 and self.cmd < A_END and not standstill and \
+       v_ego <= REL_LEAD_T * max(-a_ego, REL_MIN_DECEL):  # the car stands within REL_LEAD_T at its present decel
+      self.rel_rate = (A_END - self.cmd) / REL_T
+    if self.rel_rate > 0.0:
+      self.cmd = min(A_END, self.cmd + self.rel_rate * DT_CTRL)
     if lead_gap is not None and lead_gap - self.stop_distance(max(v_ego, 0.0)) < MIN_GAP:
-      return min(accel, self.a0)  # too close for the held force: the stock command when it brakes harder
-    return self.a0
+      return min(accel, self.cmd)  # too close for the held force: the stock command when it brakes harder
+    return self.cmd
