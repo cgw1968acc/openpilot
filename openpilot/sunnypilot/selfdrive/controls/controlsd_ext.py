@@ -25,7 +25,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_v0 import Lat
 from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_split import LatControlTorqueSplit, SPLIT_ENABLED
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.sunnypilot.selfdrive.controls.lib.engage_gas_onset import EngageGasOnset
-from openpilot.sunnypilot.selfdrive.controls.lib.stop_end import CreepStop, StopEndHold
+from openpilot.sunnypilot.selfdrive.controls.lib.stop_end import CreepStop, StopEndHold, mid_brake_add
 
 
 # cap how fast the commanded curvature builds at the start of a lane change so the switch eases in instead of
@@ -198,6 +198,8 @@ class ControlsExt(ModelStateBase):
       if long_active and CS.standstill and accel < 0.0:
         self.stop_end.take_over(self.creep_cmd)  # standing: its last value is kept, then built to the holding force
       self.creep_cmd = None
+    if long_active and not CS.gasPressed and not CS.standstill:
+      accel = mid_brake_add(accel, CS.vEgo)  # +0.05 brake between 15 and 5 kph
     return self.stop_end.update(accel, CS.vEgo, CS.standstill, CS.gasPressed, long_active, gap, CS.aEgo)
 
   def desired_curvature_sp(self, new_desired_curvature: float, model_v2, v_ego: float, model_lat_active: bool) -> float:

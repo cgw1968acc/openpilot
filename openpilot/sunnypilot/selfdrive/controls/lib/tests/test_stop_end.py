@@ -34,7 +34,7 @@ def test_nothing_changes_at_or_above_5_kph():
 def test_the_force_at_5_kph_is_held_whatever_the_system_asks_until_the_last_moments():
   h = StopEndHold()
   # route 0000004c first stop: -1.22 when the car comes below 5 kph; the planner's taper and the stopping ramp after it
-  seq = [(4.9, -1.22), (4.2, -1.1), (3.8, -1.03), (2.4, -0.9)]   # at -1.22 m/s^2 the car is REL_LEAD_T from standing at 2.2 kph
+  seq = [(4.9, -1.22), (4.2, -1.1), (3.8, -1.03), (2.8, -0.9)]   # at -1.22 m/s^2 the car is REL_LEAD_T (0.6 s) from standing at 2.6 kph
   assert [run(h, a, v * KPH, a_ego=-1.22) for v, a in seq] == [-1.22] * len(seq)   # nothing added, nothing taken away
 
 
@@ -87,10 +87,10 @@ def test_a_firmer_stop_than_the_stock_hold_is_not_released_to_it():
 def test_a_lighter_brake_is_left_alone_then_held():
   h = StopEndHold()
   assert run(h, -0.20, 3 * KPH) == -0.20 and run(h, -0.05, 2 * KPH) == -0.05  # creeping
-  outs = [run(h, a, 2.5 * KPH, a_ego=-0.4) for a in (-0.25, -0.33, -0.45, -0.65, -1.5)]   # the stopping ramp
-  assert outs == [-0.25, -0.33, -0.45, -0.45, -0.45]   # joined the ramp at -0.45 (first value past A_MIN): held there
+  outs = [run(h, a, 2.5 * KPH, a_ego=-0.4) for a in (-0.25, -0.33, -0.38, -0.65, -1.5)]   # the stopping ramp
+  assert outs == [-0.25, -0.33, -0.38, -0.38, -0.38]   # joined the ramp at -0.38 (first value past A_MIN): held there
   outs = [run(h, -1.5, 0.3 * KPH, a_ego=-0.4) for _ in range(40)]             # the last moments: already lighter than A_END, untouched
-  assert outs == [-0.45] * 40 and A_END < -0.45
+  assert outs == [-0.38] * 40 and A_END < -0.38
 
 
 def test_released_for_acceleration_gas_and_long_off():
@@ -229,3 +229,19 @@ def test_a_soft_stop_that_does_not_stop_the_car_is_given_up():
   c = creep_armed()
   [c.update(-1.2, 2 * KPH, False, False, True, 3.0, a_ego=-0.4) for _ in range(50)]
   assert c.update(-1.2, 2 * KPH, False, False, True, stop_end.CREEP_HARD_GAP, a_ego=-0.4) is None  # the lead is too close
+
+
+def test_a_little_more_brake_between_15_and_5_kph():
+  m = stop_end.mid_brake_add
+  for v in (5.0, 8.0, 12.0, 15.0):
+    assert m(-1.2, v * KPH) == pytest.approx(-1.25) and m(-0.4, v * KPH) == pytest.approx(-0.45)
+  assert m(-1.2, 16.0 * KPH) == pytest.approx(-1.225)             # fading in from 17 kph
+  for v in (17.0, 30.0, 80.0):
+    assert m(-1.2, v * KPH) == -1.2                               # nothing above
+  assert m(-1.2, 4.9 * KPH) == pytest.approx(-1.25)               # what StopEndHold latches at 5 kph: no step
+  assert m(-0.3, 4.9 * KPH) == -0.3                               # a light brake below 5 kph (a queue): untouched
+  for a in (0.5, 0.0, -0.05, -0.10):
+    assert m(a, 10 * KPH) == a                                    # coasting / accelerating: untouched
+  assert m(-0.25, 10 * KPH) == pytest.approx(-0.275)              # a light brake gets half
+  xs = [m(-1.0, v * KPH) for v in [x / 10 for x in range(300, 49, -1)]]
+  assert max(abs(a - b) for a, b in zip(xs, xs[1:], strict=False)) < 0.004   # no step on the way down

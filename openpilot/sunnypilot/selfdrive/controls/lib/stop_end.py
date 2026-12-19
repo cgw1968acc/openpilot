@@ -63,6 +63,17 @@ of this one) are the ones where the car was standing when the brake let go. So:
   - A_END -0.34 -> -0.60: a command that still slows the car should the brake let go a moment early (-0.34 gave
     -0.13 m/s^2 in the morning and +0.3 at noon).
 
+Owner 2026-12-19 about the stop of 10:53:25 (route 00000076, 1 bookmark): "a jolt - the end has to ease a little
+more. Is the end -0.4 now?" That route ran d8141146: A_END -0.34 commanded 0.5 s ahead; the command was held at -0.77
+and the car was still at -0.58 0.1 s before it stood. dd1574df (noon 12-18, after a roll-on at 12:21:30) then went to
+-0.60 commanded 0.35 s ahead, and route 00000078 stood at -0.84 / -0.79: the brake answers after 0.3 s dead time
+plus 0.2 s lag, so a release commanded 0.35 s ahead does not reach the wheels before the car stands. Plant sim (that
+delay, held -0.77 / -1.10), car decel at the stop:
+  -0.34 at 0.50 s (d8141146)  -0.58 / -0.76      -0.60 at 0.35 s (dd1574df)  -0.76 / -1.08
+  -0.40 at 0.60 s (now)       -0.50 / -0.56      -0.34 at 0.70 s             -0.38 / -0.38 (the roll-on corner)
+So A_END -0.40 (firmer than the -0.34 that rolled on) and REL_LEAD_T 0.60: a little lighter than the stop he marked,
+not as far as the setting that rolled on.
+
 It starts when the car is below V_START and the system asks for at least A_MIN; a lighter brake (creeping in a queue)
 is left alone until it reaches A_MIN and is held there.
 
@@ -82,8 +93,8 @@ A_MIN = -0.34                # m/s^2: the lightest brake that is held (the owner
 HOLD_AFTER_STANDSTILL = 1.0  # s standing before the holding force is built
 HOLD_RATE = 1.0              # m/s^3 towards the stock holding force
 MIN_GAP = 2.0                # m to the lead that the held force must still leave
-A_END = -0.60                # m/s^2: the command through the stop instant; must still slow the car against creep
-REL_LEAD_T = 0.35            # s before the car stands that the release is commanded = one brake dead time (0.8, 0.5 before)
+A_END = -0.40                # m/s^2: the command through the stop instant; must still slow the car against creep (-0.34 rolled on)
+REL_LEAD_T = 0.60            # s before the car stands that the release is commanded: brake dead time 0.3 s + lag 0.2 s must fit in
 REL_T = 0.2                  # s the command takes from the held value to A_END
 REL_MIN_DECEL = 0.3          # m/s^2: floor for the deceleration used in the time-to-stand estimate
 EASE_FRAC = 0.0              # share of the held command taken off below 5 kph: 0.08 was driven and bought nothing
@@ -268,3 +279,27 @@ class CreepStop:
     elif not rolling or a_ego <= STALL_RECOVER_A:
       self.extra = max(self.extra - STALL_RATE * DT_CTRL, 0.0)
     return self.a - self.extra * float(np.interp(v_ego, STALL_END_V, STALL_END_W))
+
+
+# ---- a little more brake between 15 and 5 kph (owner 2026-12-19: "add 0.05 to the braking force at every speed from
+# 15 to 5 kph and let me try it") ----
+# Routes 00000076 / 78, 13 stops: the command is nearly flat there, median -1.24 at 15 kph, -1.20 at 8, -1.08 at 5.
+# MID_ADD is added to a braking command between MID_V_LO and MID_V_HI; it fades in over MID_V_FADE above 15 kph and
+# with the size of the brake itself (nothing on a command lighter than MID_A_NONE, all of it from MID_A_FULL), so
+# coasting or a touch of brake in a queue does not become a brake. Below 5 kph it stays on a command StopEndHold
+# holds (A_MIN or firmer), so the value latched at 5 kph is the one the car had just above - no step there; a lighter
+# brake below 5 kph (creeping in a queue) gets nothing. The soft stop after a gas creep (CreepStop) is not touched.
+MID_ADD = 0.05               # m/s^2
+MID_V_LO = 5.0 / 3.6         # m/s
+MID_V_HI = 15.0 / 3.6        # m/s
+MID_V_FADE = 2.0 / 3.6       # m/s above MID_V_HI over which it fades in
+MID_A_NONE = -0.10           # m/s^2
+MID_A_FULL = -0.40           # m/s^2
+
+
+def mid_brake_add(accel: float, v_ego: float) -> float:
+  if accel >= MID_A_NONE or v_ego >= MID_V_HI + MID_V_FADE or (v_ego < MID_V_LO and accel > A_MIN):
+    return accel
+  w_v = min(1.0, (MID_V_HI + MID_V_FADE - v_ego) / MID_V_FADE)
+  w_a = min(1.0, (MID_A_NONE - accel) / (MID_A_NONE - MID_A_FULL))
+  return accel - MID_ADD * w_v * w_a
