@@ -28,6 +28,7 @@ def test_shipped_file_is_valid_and_only_allowed_keys():
   assert digest and values
   assert all(k in M.ALLOWED and M.type_ok(k, v) for k, v in values.items())
   assert values["CustomAccShortPressIncrement"] == 5 and values["CarPlatformBundle"]["platform"] == "TOYOTA_COROLLA_TSS2"
+  assert values["LaneTurnDesire"] is True
 
 
 def test_off_without_the_owner_flag(tmp_path):

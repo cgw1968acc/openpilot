@@ -40,6 +40,7 @@ ALLOWED: dict[str, type | tuple[type, ...]] = {
   "CustomAccLongPressIncrement": int,
   "CarPlatformBundle": dict,
   "ModelManager_DownloadRef": str,
+  "LaneTurnDesire": bool,
 }
 
 
