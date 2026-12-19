@@ -8,6 +8,7 @@ import raylib_nb as rl
 
 from openpilot.selfdrive.ui.mici.onroad.hud_renderer import HudRenderer, SET_SPEED_NA
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.dial_hud import DialHud
+from openpilot.selfdrive.ui.sunnypilot.mici.onroad.lead_distance import LeadDistance
 from openpilot.selfdrive.ui.sunnypilot.onroad.blind_spot_indicators import BlindSpotIndicators
 from openpilot.selfdrive.ui.ui_state import ui_state
 
@@ -18,10 +19,12 @@ class HudRendererSP(HudRenderer):
     self.blind_spot_indicators = BlindSpotIndicators()
     self._sp_engaged: bool = False
     self.dial_hud = DialHud()  # Toyota software set speed: current speed + set speed box, see dial_hud.py
+    self.lead_distance = LeadDistance()  # distance to the lead as a number at a fixed place, see lead_distance.py
 
   def _update_state(self) -> None:
     super()._update_state()
     self.blind_spot_indicators.update()
+    self.lead_distance.update(ui_state.sm['radarState'] if ui_state.sm.valid['radarState'] else None)
 
     sp_engaged = ui_state.engaged
     if sp_engaged != self._sp_engaged:
@@ -41,3 +44,4 @@ class HudRendererSP(HudRenderer):
   def _render(self, rect: rl.Rectangle) -> None:
     super()._render(rect)
     self.blind_spot_indicators.render(rect)
+    self.lead_distance.draw(self, rect)
