@@ -25,6 +25,16 @@ Three parts, as on dpcr:
    acceleration. A negative plan still holds.
 3. toyota carcontroller (one line there): at standstill the held negative command is released to zero at once when the
    plan lets go - the car does not move, nothing is felt; the drive side keeps the 4 m/s^3 wind-up limit.
+
+4. Launch floor (owner 2026-12-19: "starting from 0, every delay has to be cut to the minimum or to none"). Routes
+   00000076 / 78, 17 launches behind a lead, medians from the lead passing 0.3 m/s: +0.21 s the command is positive
+   (parts 1 - 3 work), but +1.63 s until the car moves: the plan asks +0.12 after 0.1 s, +0.22 after 0.3 s, +0.30 after
+   0.5 s, and the hybrid does not leave on that. The two launches where the plan asked +0.55 after 0.3 s moved 0.9 s
+   after the first positive command, the others 1.2 - 1.7 s. So once LaunchStart has let go, a positive plan is at
+   least floor = (lead speed - own speed) / T_MATCH, between FLOOR_MIN and FLOOR_MAX, never above the drive mode's
+   own ceiling, scaled out linearly to FADE_V. Numbers: tncr1 lead_start_assist.py, road-tested there since
+   2026-10-22. It ends when the lead stands again, is lost or inside GAP_MIN, when we are faster than the lead, at
+   FADE_V or after T_MAX; a plan that brakes (a_target <= 0: the model, a cut-in) is never lifted.
 """
 LAUNCH_V = 0.25             # m/s
 LAUNCH_T = 0.15             # s
@@ -36,6 +46,14 @@ LAUNCH_EXTRA = 0.5          # m beyond the gap we stopped at, so a lead creeping
 LEAD_V = 0.3     # m/s
 T_ON = 0.2       # s the lead must be tracked faster than LEAD_V
 V_EGO = 0.3      # m/s: "we are stopped" (as should_stop)
+
+T_MATCH = 0.5            # s: the floor asks for the speed difference to the lead within this time ...
+FLOOR_MIN = 0.5          # m/s^2 ... at least this ...
+FLOOR_MAX = 0.8          # m/s^2 ... and at most this
+FADE_V = 20.0 / 3.6      # m/s: the floor is scaled from full at 0 to nothing here
+GAP_MIN = 2.3            # m: no floor towards a lead this close
+CLOSING_V = -0.25        # m/s: we are clearly faster than the lead - done
+T_MAX = 8.0              # s
 
 
 class LaunchGap:
@@ -66,12 +84,29 @@ class LaunchStart:
   def __init__(self, dt: float):
     self.dt = dt
     self.t = 0.0
+    self.t_floor: float | None = None  # s since the launch, while the floor is active
 
   def update(self, should_stop: bool, v_ego: float, lead, a_target: float) -> bool:
     if v_ego < V_EGO and lead is not None and lead.present and lead.vLead > LEAD_V:
       self.t += self.dt
     else:
       self.t = 0.0
-    if should_stop and self.t >= T_ON - 1e-6 and a_target > 0.0:
+    if self.t >= T_ON - 1e-6 and a_target > 0.0:
+      if self.t_floor is None:
+        self.t_floor = 0.0
       return False
     return should_stop
+
+  def floor(self, a_target: float, v_ego: float, lead, a_max: float) -> float:
+    """the plan's acceleration during a launch behind a lead that drives off: never less than the launch floor"""
+    if self.t_floor is None:
+      return a_target
+    self.t_floor += self.dt
+    if (lead is None or not lead.present or lead.vLead < LEAD_V or lead.dRel < GAP_MIN or lead.vRel < CLOSING_V or
+        v_ego >= FADE_V or self.t_floor > T_MAX):
+      self.t_floor = None
+      return a_target
+    if a_target <= 0.0:
+      return a_target
+    want = min(max((lead.vLead - v_ego) / T_MATCH, FLOOR_MIN), FLOOR_MAX, max(a_max, 0.0))
+    return max(a_target, want * (1.0 - v_ego / FADE_V))

@@ -5,14 +5,16 @@
 # Part of a sunnypilot-based project, distributed under the sunnypilot license (see LICENSE.md and NOTICE).
 from types import SimpleNamespace
 
+import pytest
+
 from openpilot.sunnypilot.selfdrive.controls.lib import launch_start as ls
 
 DT = 0.05
 STOP_DISTANCE = 6.0
 
 
-def lead(d=3.5, v=0.0, present=True):
-  return SimpleNamespace(present=present, dRel=d, vLead=v)
+def lead(d=3.5, v=0.0, present=True, v_rel=None):
+  return SimpleNamespace(present=present, dRel=d, vLead=v, vRel=v if v_rel is None else v_rel)
 
 
 def test_radar_noise_spikes_do_not_start():
@@ -67,3 +69,36 @@ def test_should_stop_cleared_only_for_a_moving_lead_and_a_positive_plan():
   for _ in range(10):                                        # we are rolling: not this rule's business
     assert s.update(True, 0.5, lead(v=0.5), 0.05) is True
   assert s.update(False, 0.0, lead(v=0.0), 0.0) is False
+
+
+def launched(v_lead=0.5, d=4.5):
+  s = ls.LaunchStart(DT)
+  for _ in range(5):
+    s.update(True, 0.0, lead(d=d, v=v_lead), 0.05)
+  return s
+
+
+def test_launch_floor_follows_the_lead_and_fades_out():
+  s = launched()
+  assert s.floor(0.05, 0.0, lead(d=4.5, v=0.35), 1.5) == pytest.approx(0.7)                # a lead creeping off: its speed within T_MATCH
+  assert s.floor(0.05, 1.0, lead(d=5.0, v=1.1), 1.5) == pytest.approx(ls.FLOOR_MIN * (1 - 1.0 / ls.FADE_V))  # nearly at its speed: the minimum
+  assert s.floor(0.05, 0.0, lead(d=5.0, v=2.0), 1.5) == pytest.approx(ls.FLOOR_MAX)        # a lead leaving briskly
+  assert s.floor(1.1, 0.0, lead(d=5.0, v=2.0), 1.5) == 1.1                                 # the plan asks more: untouched
+  assert s.floor(0.05, 0.0, lead(d=5.0, v=2.0), 0.6) == pytest.approx(0.6)                 # never above the drive mode's ceiling
+  assert s.floor(-0.3, 0.0, lead(d=5.0, v=2.0), 1.5) == -0.3                               # a braking plan is never lifted
+  half = s.floor(0.05, ls.FADE_V / 2, lead(d=8.0, v=6.0), 1.5)
+  assert half == pytest.approx(ls.FLOOR_MAX / 2)                                           # scaled out with speed
+  assert s.floor(0.05, ls.FADE_V, lead(d=12.0, v=8.0), 1.5) == 0.05 and s.t_floor is None  # over at 20 kph
+
+
+def test_launch_floor_ends_and_never_starts_by_itself():
+  s = ls.LaunchStart(DT)
+  assert s.floor(0.05, 0.0, lead(d=4.5, v=0.5), 1.5) == 0.05                               # no launch seen: nothing
+  for end in (lead(d=4.5, v=0.1), lead(present=False), lead(d=2.2, v=0.5), lead(d=6.0, v=1.0, v_rel=-0.5)):
+    s = launched()
+    assert s.floor(0.05, 1.0, end, 1.5) == 0.05 and s.t_floor is None                      # stands again / lost / close / we are faster
+    assert s.floor(0.05, 1.0, lead(d=6.0, v=2.0), 1.5) == 0.05                             # and it does not come back while rolling
+  s = launched()
+  for _ in range(int(ls.T_MAX / DT)):
+    s.floor(0.05, 1.0, lead(d=6.0, v=1.2, v_rel=0.2), 1.5)
+  assert s.floor(0.05, 1.0, lead(d=6.0, v=1.2, v_rel=0.2), 1.5) == 0.05                    # timeout

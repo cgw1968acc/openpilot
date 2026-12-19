@@ -16,6 +16,12 @@ speed existed) and the car went -0.26 -> +0.50 m/s^2 in 0.4 s.
 An engagement (not the release of a gas override) above MIN_V that asks for acceleration is capped by T / A, then
 climbs on at J until the planner's request is reached. Never more than the planner asks; an engagement that starts
 with a brake (or below MIN_V, or stopping) is left alone.
+
+Re-acceleration while already moving (owner 2026-12-19: "the same for accelerating again while under way - not for
+starting from 0; from 0 every delay has to be as small as possible"): when the request turns from braking / coasting
+to acceleration at REACCEL_MIN_V or faster, the same curve applies. Route 00000076 / 78, 360 such onsets above
+30 km/h: the first 0.1 s asked up to +0.42. Below REACCEL_MIN_V - a start from standstill, a queue - nothing is
+capped. Not right after the driver's own gas (the car is already accelerating).
 """
 import numpy as np
 
@@ -25,24 +31,34 @@ MIN_V = 30.0                 # km/h
 T = [0.0, 0.1, 0.2, 0.3]     # s after engaging
 A = [0.0, 0.05, 0.2, 0.4]    # m/s^2 cap
 J = 2.0                      # m/s^3 after T[-1] (the 0.2 -> 0.4 slope)
+REACCEL_MIN_V = 10.0         # km/h: re-acceleration at or above this speed gets the curve; a start from 0 never does
 
 
 class EngageGasOnset:
   def __init__(self, dt=DT_CTRL):
     self.dt = dt
     self.t: float | None = None  # s since engaging, while the cap is active
+    self.min_v = MIN_V           # km/h below which the running cap ends
+    self.prev = 0.0              # the request of the cycle before
+    self.gas_prev = False
 
   def update(self, output_accel, CS, off: bool, pid: bool):
     """off: LongControl is off this frame; pid: LongControl is in its pid state"""
+    gas = bool(getattr(CS, "gasPressed", False))
+    prev, gas_prev = self.prev, self.gas_prev
+    self.prev, self.gas_prev = output_accel, gas
     if off:
       # releasing a gas override is not an engagement
-      self.t = None if getattr(CS, "gasPressed", False) else 0.0
+      self.t, self.min_v = (None if gas else 0.0), MIN_V
+      self.prev = 0.0
       return output_accel
+    if self.t is None and pid and prev <= 0.0 < output_accel and not gas and not gas_prev and CS.vEgo * 3.6 >= REACCEL_MIN_V:
+      self.t, self.min_v = 0.0, REACCEL_MIN_V - 2.0  # braking / coasting -> acceleration while under way
     if self.t is None:
       return output_accel
     t = self.t
     self.t += self.dt
-    if CS.vEgo * 3.6 <= MIN_V or not pid or (t == 0.0 and output_accel <= 0.0):
+    if CS.vEgo * 3.6 <= self.min_v or not pid or gas or (t == 0.0 and output_accel <= 0.0):
       self.t = None
       return output_accel
     cap = float(np.interp(t, T, A)) if t <= T[-1] else A[-1] + J * (t - T[-1])

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from openpilot.common.realtime import DT_CTRL
-from openpilot.sunnypilot.selfdrive.controls.lib.engage_gas_onset import EngageGasOnset, A, J, T
+from openpilot.sunnypilot.selfdrive.controls.lib.engage_gas_onset import EngageGasOnset, A, J, T, REACCEL_MIN_V
 
 
 def cs(v_kph, gas=False):
@@ -44,7 +44,36 @@ def test_not_below_30_or_after_gas_override_or_braking():
   assert engage(EngageGasOnset(), 63.0, 1.0, 5, gas_before=True) == [1.0] * 5   # the release of a gas override
   g = EngageGasOnset()
   assert engage(g, 63.0, -0.8, 5) == [-0.8] * 5                                 # an engagement that starts with a brake
-  assert g.update(1.0, cs(63.0), False, True) == 1.0                            # and is left alone afterwards
+  assert g.update(1.0, cs(63.0), False, True) == pytest.approx(0.0)             # the acceleration after it starts on the curve (re-acceleration)
   g = EngageGasOnset()
   g.update(0.0, cs(63.0), True, False)
   assert g.update(1.0, cs(63.0), False, False) == 1.0                           # not in the pid state (stopping)
+
+
+def running(g, v_kph, request, n, gas=False):
+  return [g.update(request, cs(v_kph, gas), False, True) for _ in range(n)]
+
+
+def test_reacceleration_while_moving_gets_the_same_curve():
+  g = EngageGasOnset()
+  engage(g, 50.0, -0.5, 20)                                   # engaged, braking behind a lead
+  out = running(g, 45.0, 0.9, 80)                             # the lead pulls away: +0.9 asked at once
+  at = lambda t: out[round(t / DT_CTRL)]
+  assert at(0.0) == pytest.approx(0.0) and at(0.1) == pytest.approx(0.05, abs=0.01)
+  assert at(0.2) == pytest.approx(0.2, abs=0.02) and at(0.3) == pytest.approx(0.4, abs=0.02)
+  assert out[-1] == 0.9 and all(b >= a for a, b in zip(out, out[1:], strict=False))
+  assert running(g, 45.0, 1.2, 3) == [1.2] * 3                # already accelerating: a larger request is not capped
+
+
+def test_a_start_from_standstill_is_never_capped():
+  for v in (0.0, 3.0, REACCEL_MIN_V - 0.5):
+    g = EngageGasOnset()
+    engage(g, v, -0.5, 20)
+    assert running(g, v, 0.9, 5) == [0.9] * 5
+
+
+def test_not_after_the_drivers_own_gas():
+  g = EngageGasOnset()
+  engage(g, 50.0, -0.2, 20)
+  running(g, 50.0, 0.0, 30, gas=True)                         # the driver accelerates himself
+  assert running(g, 52.0, 0.8, 5) == [0.8] * 5                # gas released: the system carries on, no dip
