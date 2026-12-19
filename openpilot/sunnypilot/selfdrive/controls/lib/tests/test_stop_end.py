@@ -118,3 +118,114 @@ def test_too_close_fallback_is_the_only_way_the_force_rises():
   assert run(h, -1.8, 3 * KPH, gap=4.8) == -1.2               # room enough: held
   assert run(h, -1.8, 3 * KPH, gap=2.1) == -1.8               # under 2.0 m would be left -> stock, it brakes harder
   assert run(h, -0.3, 3 * KPH, gap=2.1) == -1.2               # and never lighter than the held force
+
+
+# ---- the stop after the driver's gas creep ----
+from openpilot.sunnypilot.selfdrive.controls.lib.stop_end import CreepStop, CREEP_SOFT, CREEP_J, CREEP_GIVE_UP, CREEP_V_OFF  # noqa: E402
+
+
+def creep_armed(v=5 * KPH):
+  c = CreepStop()
+  assert c.update(0.3, v, False, True, True, 12.0) is None   # on the gas: armed, nothing sent
+  return c
+
+
+def test_without_a_gas_creep_nothing_applies():
+  c = CreepStop()
+  for v in (0.5, 3., 8., 14., 30., 80.):
+    for a in (-2.5, -1.2, -0.3, 0.0, 0.8):
+      assert c.update(a * 1.0, v * KPH, False, False, True, 12.0) is None
+
+
+def test_a_gas_press_at_speed_does_not_arm_it():
+  c = CreepStop()
+  assert c.update(0.5, 40 * KPH, False, True, True, 30.0) is None
+  assert c.update(-1.0, 12 * KPH, False, False, True, 12.0) is None
+
+
+def test_soft_stop_starts_from_zero_builds_slowly_and_stays_soft():
+  c = creep_armed()
+  out = [c.update(-1.3, 12 * KPH, False, False, True, 25.0) for _ in range(200)]
+  assert out[0] == pytest.approx(-CREEP_J * DT_CTRL)                       # from 0, not from the system's -1.3
+  assert max(a - b for a, b in zip(out, out[1:], strict=False)) <= CREEP_J * DT_CTRL + 1e-9   # built at CREEP_J
+  assert min(out) == pytest.approx(-CREEP_SOFT)                            # never firmer than the soft decel
+  assert c.update(-0.2, 12 * KPH, False, False, True, 25.0) > -CREEP_SOFT  # the system asks for less: follow it (eased)
+
+
+def test_the_end_is_light():
+  c = creep_armed()
+  for _ in range(150):
+    c.update(-1.2, 8 * KPH, False, False, True, 20.0)
+  a = None
+  for v in [x / 100 for x in range(500, 20, -1)]:                           # 5 kph down, 0.01 kph a cycle
+    a = c.update(-1.2, v * KPH, False, False, True, 6.0)
+    if v <= 3.0:
+      assert a >= -0.37 - 1e-6
+  assert a == pytest.approx(-0.34, abs=0.02)                               # just before standing
+  assert c.update(-1.2, 0.0, True, False, True, 6.0) is None               # standing: handed over
+
+
+def test_short_room_takes_the_decel_that_stops_and_gives_up_above_the_limit():
+  c = creep_armed()
+  # 8 kph 8.5 m behind the lead: the soft decel would end closer than the usual gap -> a little firmer, to keep it
+  a = [c.update(-2.0, 8 * KPH, False, False, True, 8.5) for _ in range(300)][-1]
+  assert -stop_end.CREEP_FIRM <= a < -CREEP_SOFT
+  # 8 kph 7.2 m: the usual gap would need more than CREEP_FIRM -> distance is given away, the decel that ends 1.8 m back
+  c = creep_armed()
+  a = [c.update(-2.0, 8 * KPH, False, False, True, 7.2) for _ in range(300)][-1]
+  assert -CREEP_GIVE_UP <= a <= -stop_end.CREEP_FIRM
+  c = creep_armed()
+  assert c.update(-2.0, 12 * KPH, False, False, True, 4.0) is None         # needs more than CREEP_GIVE_UP: ordinary stop
+  assert c.update(-2.0, 11 * KPH, False, False, True, 9.0) is None         # and it stays given up
+
+
+def test_ends_when_the_car_is_fast_again_stands_or_has_no_lead():
+  c = creep_armed()
+  assert c.update(-0.5, CREEP_V_OFF + 0.1, False, False, True, 30.0) is None
+  assert c.update(-0.5, 8 * KPH, False, False, True, 20.0) is None         # disarmed by the speed
+  c = creep_armed()
+  assert c.update(-0.5, 8 * KPH, False, False, True, None) is None         # no lead: the ordinary stop
+  assert c.update(-0.5, 8 * KPH, False, False, False, 20.0) is None        # not engaged
+  assert c.update(0.2, 8 * KPH, False, False, True, 20.0) is None          # the system accelerates
+
+
+def test_standing_after_a_soft_stop_keeps_its_value_then_builds_the_hold():
+  h = StopEndHold()
+  h.take_over(-0.34)
+  out = [h.update(-2.0, 0.0, True, False, True, 3.4, 0.0) for _ in range(int(HOLD_AFTER_STANDSTILL / DT_CTRL) - 1)]
+  assert set(out) == {-0.34}
+  nxt = [h.update(-2.0, 0.0, True, False, True, 3.4, 0.0) for _ in range(50)]
+  assert nxt[0] < -0.34 and nxt[0] - nxt[1] == pytest.approx(HOLD_RATE * DT_CTRL)
+
+
+def test_a_lead_dropped_for_a_moment_does_not_interrupt_the_soft_stop():
+  c = creep_armed()
+  a = [c.update(-1.2, 12 * KPH, False, False, True, 25.0) for _ in range(100)][-1]
+  lost = [c.update(-1.2, 12 * KPH, False, False, True, None) for _ in range(30)]          # 0.3 s without a lead
+  assert None not in lost and max(abs(x - y) for x, y in zip([a] + lost, lost, strict=False)) <= CREEP_J * DT_CTRL + 1e-9
+  assert c.update(-1.2, 12 * KPH, False, False, True, 23.5) is not None                   # the lead is back: it goes on
+  gone = [c.update(-1.2, 12 * KPH, False, False, True, None) for _ in range(130)]         # 1.3 s: given up ...
+  assert gone[-1] is None
+  assert c.update(-1.2, 12 * KPH, False, False, True, 20.0) is None                       # ... for good
+
+
+def test_a_car_that_does_not_slow_gets_a_little_more_brake_which_goes_again():
+  c = creep_armed()
+  base = [c.update(-1.2, 4 * KPH, False, False, True, 6.0, a_ego=-0.5) for _ in range(150)][-1]   # slowing: nothing added
+  assert base == pytest.approx(float(stop_end.np.interp(4 * KPH, stop_end.CREEP_SOFT_V, stop_end.CREEP_SOFT_A)), abs=1e-6)
+  out = [c.update(-1.2, 4 * KPH, False, False, True, 6.0, a_ego=0.1) for _ in range(80)]          # rolling on for 0.8 s
+  assert out[int(stop_end.STALL_T / DT_CTRL) - 2] == pytest.approx(base)                          # not before STALL_T
+  assert out[-1] == pytest.approx(base - stop_end.STALL_MAX)                                      # at most STALL_MAX more
+  assert max(a - b for a, b in zip(out, out[1:], strict=False)) <= stop_end.STALL_RATE * DT_CTRL + 1e-9
+  back = [c.update(-1.2, 4 * KPH, False, False, True, 6.0, a_ego=-0.5) for _ in range(60)]
+  assert back[-1] == pytest.approx(base)                                                          # slowing again: it fades
+
+
+def test_a_soft_stop_that_does_not_stop_the_car_is_given_up():
+  c = creep_armed()
+  out = [c.update(-1.2, 1.2 * KPH, False, False, True, 4.0, a_ego=0.2) for _ in range(120)]       # creeping on at 1 kph
+  assert out[int(stop_end.STALL_GIVE_UP_T / DT_CTRL) - 3] is not None and out[-1] is None         # 1 s: the ordinary stop
+  assert c.update(-1.2, 1.2 * KPH, False, False, True, 3.8, a_ego=0.2) is None
+  c = creep_armed()
+  [c.update(-1.2, 2 * KPH, False, False, True, 3.0, a_ego=-0.4) for _ in range(50)]
+  assert c.update(-1.2, 2 * KPH, False, False, True, stop_end.CREEP_HARD_GAP, a_ego=-0.4) is None  # the lead is too close

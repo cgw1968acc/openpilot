@@ -23,7 +23,9 @@ from openpilot.sunnypilot.selfdrive.controls.lib.highway_plan_curvature import H
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.model_switch import ModelHandover, SmallModelWeight
 from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_v0 import LatControlTorque as LatControlTorqueV0
 from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_split import LatControlTorqueSplit, SPLIT_ENABLED
-from openpilot.sunnypilot.selfdrive.controls.lib.stop_end import StopEndHold
+from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
+from openpilot.sunnypilot.selfdrive.controls.lib.engage_gas_onset import EngageGasOnset
+from openpilot.sunnypilot.selfdrive.controls.lib.stop_end import CreepStop, StopEndHold
 
 
 # cap how fast the commanded curvature builds at the start of a lane change so the switch eases in instead of
@@ -69,6 +71,9 @@ class ControlsExt(ModelStateBase):
     self.small_model_weight = SmallModelWeight(DT_CTRL)  # tncr1 tune for the small model only
     self.model_handover = ModelHandover(DT_CTRL)
     self.stop_end = StopEndHold()  # stop end below 5 kph, see stop_end.py
+    self.creep_stop = CreepStop()  # the soft stop after the driver's gas creep, same file
+    self.creep_cmd = None
+    self.engage_gas_onset = EngageGasOnset()  # soft acceleration start after SET / RES above 30 km/h
 
     cloudlog.info("controlsd_ext is waiting for CarParamsSP")
     self.CP_SP = messaging.log_from_bytes(params.get("CarParamsSP", block=True), custom.CarParamsSP)
@@ -178,10 +183,22 @@ class ControlsExt(ModelStateBase):
     return new_desired_curvature
 
   def stop_end_accel_sp(self, accel: float, CS, long_active: bool, sm: messaging.SubMaster) -> float:
-    """stop end: the 5 kph command is held, then released in the last moments before the car stands, see stop_end.py"""
+    """what goes to the car after longcontrol: the soft acceleration start after an engagement (engage_gas_onset.py),
+    the soft stop after the driver's gas creep, and the stop end below 5 kph (both stop_end.py)"""
+    state = self.LoC.long_control_state
+    accel = self.engage_gas_onset.update(accel, CS, state == LongCtrlState.off, state == LongCtrlState.pid)
     lead = sm['radarState'].leadOne
-    return self.stop_end.update(accel, CS.vEgo, CS.standstill, CS.gasPressed, long_active,
-                                lead.dRel if lead.present else None, CS.aEgo)
+    gap = lead.dRel if lead.present else None
+    creep = self.creep_stop.update(accel, CS.vEgo, CS.standstill, CS.gasPressed, long_active, gap, CS.aEgo)
+    if creep is not None:  # the soft stop after the driver's gas creep decides until the car stands
+      self.stop_end.reset()
+      self.creep_cmd = creep
+      return creep
+    if self.creep_cmd is not None:
+      if long_active and CS.standstill and accel < 0.0:
+        self.stop_end.take_over(self.creep_cmd)  # standing: its last value is kept, then built to the holding force
+      self.creep_cmd = None
+    return self.stop_end.update(accel, CS.vEgo, CS.standstill, CS.gasPressed, long_active, gap, CS.aEgo)
 
   def desired_curvature_sp(self, new_desired_curvature: float, model_v2, v_ego: float, model_lat_active: bool) -> float:
     """sunnypilot hook after stock controlsd picks the new desired curvature: lane-change start rate, then the

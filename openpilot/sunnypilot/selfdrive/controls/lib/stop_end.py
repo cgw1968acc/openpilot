@@ -72,6 +72,8 @@ Not applied:
     cycle): then the stock command is used when it brakes harder. This is the only case in which the force may rise
     before the wheels stop.
 """
+import numpy as np
+
 from openpilot.common.realtime import DT_CTRL
 
 V_START = 5.0 / 3.6          # m/s: nothing at or above this speed is changed
@@ -102,6 +104,10 @@ class StopEndHold:
     self.standstill_t = 0.0
     self.hold = None
     self.rel_rate = 0.0
+
+  def take_over(self, cmd: float) -> None:
+    """the car has just come to a stand on another stop end (CreepStop): keep its value as the held one"""
+    self.holding, self.a0, self.cmd, self.rel_rate, self.hold = True, cmd, cmd, 0.0, None
 
   def stop_distance(self, v: float) -> float:
     """m the held force needs from speed v"""
@@ -135,3 +141,130 @@ class StopEndHold:
     if lead_gap is not None and lead_gap - self.stop_distance(max(v_ego, 0.0)) < MIN_GAP:
       return min(accel, self.cmd)  # too close for the held force: the stock command when it brakes harder
     return self.cmd
+
+
+# ---- the stop after the driver's own gas creep (owner 2026-12-19, port of dpcr stop_approach.py CREEP_*) ----
+# Owner's standing rule since 2026-11-20: "after I creep forward on the gas myself and let go, that stop must be a
+# smooth LIGHT brake". dpcr had it in its stop target; tncrb did not. Route 00000076 10:09:26 (1 bookmark): he drove
+# off on the gas from standstill to 14.9 kph, 14.9 m behind a standing car, let go and engaged. The system built -1.2,
+# the car slowed at -1.38 from 6 to 3 kph and still at -0.8 as it stood, 4.4 m back - a firm stop where -0.69 would
+# have ended at 3.5 m.
+#
+# From a gas press below CREEP_V until the car stands (or is faster than CREEP_V_OFF), behind a lead:
+#   - the brake starts from 0 and builds at CREEP_J: never firmer than CREEP_SOFT, never firmer than what the system
+#     asks;
+#   - CREEP_SOFT is exceeded only when the room needs it: the firmest decel is decided ONCE, when the stop begins (see
+#     the three differences below), and raised afterwards only if the stop would end inside CREEP_HARD_GAP. A stop
+#     that needs more than CREEP_GIVE_UP is not a soft stop: the ordinary one takes it;
+#   - the end is light: no firmer than CREEP_ENV_A by speed (-0.37 from 3 kph, -0.34 standing), and the soft stop
+#     comes onto that line from 5 kph (CREEP_SOFT_A). Easing is limited to CREEP_J_EASE, so nothing drops out at once.
+#   - standing, StopEndHold takes the last value over: kept HOLD_AFTER_STANDSTILL, then to the stock holding force.
+# Smooth comes before the distance here (owner 2026-11-20): such a stop may end closer than the usual 3 - 3.5 m.
+# dpcr's values, with three differences found on this branch's logs and sim:
+#   - CREEP_V_OFF: 12 kph there, 20 here - the 10:09 creep reached 14.9 kph before he let go;
+#   - the usual gap first: dpcr decided between "soft" and "ends CREEP_MIN_GAP (1.8 m) back". Sim of 10:09 (14.3 kph,
+#     14.9 m) ended 1.9 - 2.7 m back with that, where -0.8 keeps the Cross's usual gap. So the decided decel is what
+#     ends CREEP_GAP back, as long as that is no firmer than CREEP_FIRM; only a stop that would need more than that
+#     gives distance away, down to CREEP_MIN_GAP. The light end from 5 kph costs room: CREEP_TAIL is counted in;
+#   - a lead the radar drops for a moment (10:09:27, 0.3 s) does not end the stop: the gap is carried on with the
+#     car's own speed for CREEP_LEAD_LOST_T; longer than that it is the ordinary stop.
+CREEP_V = 10.0 / 3.6        # m/s: a gas press below this speed arms the soft stop
+CREEP_V_OFF = 20.0 / 3.6    # m/s: faster than this it is ordinary driving again
+CREEP_SOFT = 0.60           # m/s^2 asked (the Cross gives 1.1-1.3 x at these speeds)
+CREEP_FIRM = 0.80           # m/s^2: the most that is asked to keep the usual gap
+CREEP_J = 1.0               # m/s^3 build
+CREEP_J_EASE = 0.9          # m/s^3 easing
+CREEP_GAP = 3.3             # m: the usual stop gap of the Cross (3 - 3.5 m)
+CREEP_TAIL = 0.6            # m the light end from 5 kph takes more than a constant decel would
+CREEP_MIN_GAP = 1.8         # m
+CREEP_HARD_GAP = 1.3        # m
+CREEP_GIVE_UP = 1.0         # m/s^2
+CREEP_ANSWER_T = 0.35       # s: the brake's answer time at low speed
+CREEP_ONSET_T = 0.5         # s the send side's soft onset takes before the brake is really on (counted once)
+CREEP_LEAD_LOST_T = 1.0     # s a lead may be missing before the soft stop is given up
+# The car must go on slowing (port of dpcr creep_stall_guard.py, there route 00000159: the hybrid's creep torque
+# cancelled a light brake after a fast release and the car did not slow for 1.3 s; on tncrb 2026-12-18 12:21:30 a
+# -0.34 command let the car roll on, 1.0 -> 1.8 kph). While the soft stop brakes between STALL_V_LO and STALL_V_HI and
+# the car slows less than STALL_A for STALL_T, extra brake builds at STALL_RATE up to STALL_MAX; it fades at the same
+# rate once the car slows at STALL_RECOVER_A again. Scaled out from 2 to 1 kph: the stop itself stays on the light line.
+# Not on dpcr, found in this branch's sim (3 kph, 4 m back, a car pushing 0.45 m/s^2 against a -0.37 brake crept on at
+# 1 kph into the lead): a soft stop that does not stop the car must end. When the car has not slowed for
+# STALL_GIVE_UP_T, or the lead is inside CREEP_HARD_GAP, the soft stop is given up and the ordinary stop takes the car.
+STALL_V_LO = 1.0 / 3.6      # m/s
+STALL_V_HI = 5.0 / 3.6      # m/s
+STALL_A = -0.15             # m/s^2: aEgo above this = not slowing
+STALL_T = 0.3               # s
+STALL_RECOVER_A = -0.3      # m/s^2
+STALL_RATE = 1.0            # m/s^3
+STALL_MAX = 0.4             # m/s^2
+STALL_GIVE_UP_T = 1.0       # s without slowing, at any speed: the soft stop is over, the ordinary stop takes the car
+STALL_END_V = [1.0 / 3.6, 2.0 / 3.6]
+STALL_END_W = [0.0, 1.0]
+CREEP_ENV_V = [0.0, 1.0 / 3.6, 2.0 / 3.6, 3.0 / 3.6, 5.0 / 3.6, 8.0 / 3.6, 12.0 / 3.6, 20.0 / 3.6]
+CREEP_ENV_A = [-0.34, -0.36, -0.37, -0.37, -1.00, -1.40, -1.80, -2.30]
+CREEP_SOFT_V = [3.0 / 3.6, 5.0 / 3.6]
+CREEP_SOFT_A = [-0.37, -0.60]
+
+
+class CreepStop:
+  def __init__(self):
+    self.creep = False   # the driver crept up on the gas: the stop that follows is the soft one
+    self.cap = None      # its firmest decel, decided when the stop begins
+    self.a = None        # the command while the soft stop is active
+    self.gap = None      # the last gap to the lead, carried on while the radar drops it
+    self.lost_t = 0.0
+    self.stall_t = 0.0   # time the car has not been slowing under the soft brake (between STALL_V_LO and STALL_V_HI)
+    self.still_t = 0.0   # the same at any speed
+    self.extra = 0.0     # brake added for that
+
+  def _end(self) -> None:
+    self.creep, self.cap, self.a, self.gap, self.lost_t = False, None, None, None, 0.0
+    self.stall_t, self.extra, self.still_t = 0.0, 0.0, 0.0
+
+  def _cap(self, v_ego: float, gap: float) -> float:
+    def to(room, tail=CREEP_TAIL):
+      t = CREEP_ANSWER_T + (CREEP_ONSET_T if self.cap is None else 0.0)
+      tail *= float(np.clip((v_ego - CREEP_SOFT_V[0]) / (CREEP_SOFT_V[1] - CREEP_SOFT_V[0]), 0.0, 1.0))  # none left below 3 kph
+      return v_ego ** 2 / (2.0 * max(gap - room - tail - v_ego * t, 0.3))
+    if self.cap is None:
+      self.cap = max(CREEP_SOFT, min(to(CREEP_GAP), CREEP_FIRM), to(CREEP_MIN_GAP))
+    return max(self.cap, to(CREEP_HARD_GAP, 0.0))
+
+  def update(self, accel: float, v_ego: float, standstill: bool, gas_pressed: bool, long_active: bool,
+             lead_gap: float | None, a_ego: float = -1.0) -> float | None:
+    """the command of the soft stop, or None when it does not apply (then the ordinary path decides)"""
+    if gas_pressed and v_ego < CREEP_V:
+      self._end()
+      self.creep = True
+    elif standstill or v_ego <= 0.02 or v_ego > CREEP_V_OFF:
+      self._end()
+    if not self.creep or not long_active or gas_pressed or accel >= 0.0:
+      self.a, self.gap, self.lost_t, self.stall_t, self.extra, self.still_t = None, None, 0.0, 0.0, 0.0, 0.0
+      return None
+    if lead_gap is not None:
+      self.gap, self.lost_t = lead_gap, 0.0
+    elif self.a is not None and self.gap is not None and self.lost_t < CREEP_LEAD_LOST_T:
+      self.lost_t += DT_CTRL
+      self.gap -= v_ego * DT_CTRL  # the lead is taken as standing where it was last seen
+    else:
+      if self.a is not None:
+        self._end()  # the lead is gone in the middle of the stop: the ordinary stop from here, not a second soft one
+      return None
+    cap = self._cap(v_ego, self.gap)
+    self.still_t = self.still_t + DT_CTRL if (self.a is not None and a_ego > STALL_A) else 0.0
+    if cap > CREEP_GIVE_UP or self.gap <= CREEP_HARD_GAP or self.still_t >= STALL_GIVE_UP_T:
+      self._end()  # no room for a soft stop, or it does not stop the car
+      return None
+    target = max(accel, -cap, float(np.interp(v_ego, CREEP_ENV_V, CREEP_ENV_A)))
+    if cap <= CREEP_SOFT + 1e-6:
+      target = max(target, float(np.interp(v_ego, CREEP_SOFT_V, CREEP_SOFT_A)))
+    if self.a is None:
+      self.a = 0.0
+    self.a = float(min(max(target, self.a - CREEP_J * DT_CTRL), self.a + CREEP_J_EASE * DT_CTRL))
+    rolling = STALL_V_LO <= v_ego <= STALL_V_HI and self.a <= target + 0.05  # the brake asked for is on, not still building
+    self.stall_t = self.stall_t + DT_CTRL if (rolling and a_ego > STALL_A) else 0.0
+    if self.stall_t >= STALL_T:
+      self.extra = min(self.extra + STALL_RATE * DT_CTRL, STALL_MAX)
+    elif not rolling or a_ego <= STALL_RECOVER_A:
+      self.extra = max(self.extra - STALL_RATE * DT_CTRL, 0.0)
+    return self.a - self.extra * float(np.interp(v_ego, STALL_END_V, STALL_END_W))
