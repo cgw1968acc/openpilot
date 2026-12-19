@@ -293,6 +293,25 @@ class TestToyotaStopTarget(unittest.TestCase):
       self.hold(ButtonType.decelCruise, TOYOTA_VIRTUAL_CRUISE_LONG_PRESS + 60)
       self.assertEqual(self.helper.v_cruise_kph, 0.)
 
+  def test_long_minus_held_while_the_pcm_number_runs_down_goes_to_zero_at_60(self):
+    """route 00000076 10:17:54: from 85 the hold pulled the set number down with the PCM's and stopped at 39"""
+    self.set_number(85.)
+    seen = []
+    self.step(events=[(ButtonType.decelCruise, True)])
+    for i in range(TOYOTA_VIRTUAL_CRUISE_LONG_PRESS + 700):
+      if i > TOYOTA_VIRTUAL_CRUISE_LONG_PRESS and i % 14 == 0:             # the PCM steps its number down while held
+        self.pcm_dial_kph = max(30., self.pcm_dial_kph - 1.)
+        self.pcm_kph = max(26., self.pcm_kph - 1.)
+      self.step()
+      seen.append(self.helper.v_cruise_cluster_kph)
+    self.step(events=[(ButtonType.decelCruise, False)])
+    above = [x for x in seen if x > 0.]
+    self.assertGreater(min(above), 55.)                                    # followed the ceiling down to about 60 ...
+    self.assertEqual(seen[-1], 0.)                                         # ... then straight to 0, not on to 39
+    self.assertEqual(self.helper.v_cruise_kph, 0.)
+    self.step(n=50)
+    self.assertEqual(self.helper.v_cruise_kph, 0.)                         # the release does not step again
+
   def test_short_minus_from_30_goes_straight_to_zero(self):
     self.engage_with_set()
     seen = []

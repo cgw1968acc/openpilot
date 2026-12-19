@@ -276,8 +276,13 @@ class VCruiseHelperSP:
     the speed is 60 or below" - corrected by the owner on 2026-12-18: the SET speed, the number shown). The PCM's own
     number stays what it is: the ceiling RES / + returns to. It depends on the set number alone: not on the car's
     speed and not on the gas pedal (owner 2026-12-18; dpcr kept the target at the current speed while overriding).
-    The release of such a press is ignored by software_pcm_short_press_sp."""
-    if self.button_timers[ButtonType.decelCruise] != self.cruise_long_press_frames + 1:
+    The release of such a press is ignored by software_pcm_short_press_sp.
+
+    Checked on every cycle of the hold, not only at the 1 s mark (owner 2026-12-19, route 00000076 10:17:54: set
+    number 85, - held 12.7 s - the PCM's number ran down from 97 to 30 and pulled the set number with it through the
+    ceiling cap, 85 -> 80 -> ... -> 39, and it never went to 0 because 85 was above 60 at the one moment that was
+    looked at). Now a held - goes to 0 as soon as the set number is 60 or below, whenever that happens in the hold."""
+    if self.button_timers[ButtonType.decelCruise] <= self.cruise_long_press_frames:
       return
     if not self.button_change_states[ButtonType.decelCruise]["enabled"]:
       return
