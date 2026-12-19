@@ -102,3 +102,49 @@ def test_launch_floor_ends_and_never_starts_by_itself():
   for _ in range(int(ls.T_MAX / DT)):
     s.floor(0.05, 1.0, lead(d=6.0, v=1.2, v_rel=0.2), 1.5)
   assert s.floor(0.05, 1.0, lead(d=6.0, v=1.2, v_rel=0.2), 1.5) == 0.05                    # timeout
+
+
+def stand(s, gap, n=20, v_lead=0.0, plan=-0.3):
+  outs = []
+  for _ in range(n):
+    ss = s.update(True, 0.0, lead(d=gap, v=v_lead), plan)
+    outs.append((ss, s.floor(plan, 0.0, lead(d=gap, v=v_lead), 1.5)))
+  return outs
+
+
+def test_creep_up_after_the_lead_moved_a_little():
+  s = ls.LaunchStart(DT)
+  assert all(o == (True, -0.3) for o in stand(s, 3.5))                 # standing behind a standing lead: nothing
+  assert all(o == (True, -0.3) for o in stand(s, 4.1))                 # it moved 0.6 m: not yet 4.3 m
+  outs = stand(s, 4.5)                                                 # it moved 1 m
+  assert outs[-1][0] is False and 0.0 < outs[-1][1] <= ls.CREEP_A_GO   # let go and creep
+  v, gap = 0.0, 4.5
+  for _ in range(400):                                                 # the car follows the request exactly
+    ss = s.update(True, v, lead(d=gap), -0.3)
+    a = s.floor(-0.3, v, lead(d=gap), 1.5)
+    if ss:
+      break
+    assert ls.CREEP_A_MIN <= a <= ls.CREEP_A_GO
+    v = max(v + a * DT, 0.0)
+    gap -= v * DT
+    assert v <= ls.CREEP_V_MAX + 1e-6
+  assert ss and v < ls.V_EGO and ls.CREEP_TARGET - 0.1 < gap < ls.CREEP_TARGET + 0.3   # stands again at the target
+  assert all(o == (True, -0.3) for o in stand(s, gap, 100))            # and does not creep again by itself
+
+
+def test_creep_up_never_towards_a_lead_that_did_not_move():
+  s = ls.LaunchStart(DT)
+  assert all(o == (True, -0.3) for o in stand(s, 5.5, 200))            # stopped far back (10:53, 5.5 m): stays
+  assert stand(s, 6.1)[-1][0] is False                                 # until the lead moves
+
+
+def test_creep_up_gives_way():
+  for end in (dict(d=2.9), dict(present=False)):                       # something jumps in / the lead is lost
+    s = ls.LaunchStart(DT)
+    stand(s, 3.5); stand(s, 4.6)
+    assert s.creep_a is not None
+    assert s.update(True, 0.5, lead(**end), -0.3) is True and s.creep_a is None
+  s = ls.LaunchStart(DT)
+  stand(s, 3.5); stand(s, 4.6)
+  assert s.update(True, 0.5, lead(d=4.4), -1.5) is True                # the rest of the plan brakes hard
+  assert s.floor(-1.5, 0.5, lead(d=4.4), 1.5) == -1.5

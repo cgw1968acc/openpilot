@@ -35,6 +35,19 @@ Three parts, as on dpcr:
    own ceiling, scaled out linearly to FADE_V. Numbers: tncr1 lead_start_assist.py, road-tested there since
    2026-10-22. It ends when the lead stands again, is lost or inside GAP_MIN, when we are faster than the lead, at
    FADE_V or after T_MAX; a plan that brakes (a_target <= 0: the model, a cut-in) is never lifted.
+
+5. CreepUp - the lead moves up a little and stops again (owner 2026-12-19: "when the lead moves only a little I want
+   the car to creep after it, moving off smoothly and stopping smoothly, above all in a drive-through lane"; threshold
+   "try 4.3"). The MPC is content with anything up to STOP_DISTANCE (6 m) behind a standing lead: route 00000076
+   10:10 stood 28 s at 4.9 m, 10:53 at 5.5 m; parts 1 - 4 only act while the lead is moving. So: we stand, the lead
+   has moved away by CREEP_MOVED from the closest it was while we stood, and it is CREEP_TRIGGER (4.3 m) or more
+   ahead for CREEP_T -> the plan becomes a small speed law towards CREEP_TARGET:
+     v_des = min(CREEP_V_MAX, sqrt(2 * CREEP_BRAKE * room)),  a = (v_des - v) / CREEP_TAU, within -CREEP_A_MIN .. CREEP_A_GO
+   so 0.8 m of room is a 2.4 kph creep, and the brake at the end stays around -0.35 (StopEndHold then holds it as in
+   any stop). It is over when the car stands again at the target, the lead is lost, something jumps in (the gap drops
+   by CREEP_JUMP in one step), the rest of the plan brakes harder than CREEP_ABORT_A, or after CREEP_T_MAX. A lead
+   that did not move is never approached (owner 2026-11-20: no closing up after a stop), and the next creep needs
+   the lead to move again. A lead that drives off is still followed by parts 1 - 4 (the larger request wins).
 """
 LAUNCH_V = 0.25             # m/s
 LAUNCH_T = 0.15             # s
@@ -54,6 +67,19 @@ FADE_V = 20.0 / 3.6      # m/s: the floor is scaled from full at 0 to nothing he
 GAP_MIN = 2.3            # m: no floor towards a lead this close
 CLOSING_V = -0.25        # m/s: we are clearly faster than the lead - done
 T_MAX = 8.0              # s
+
+CREEP_TRIGGER = 4.3      # m: the lead must be at least this far ahead (owner 2026-12-19)
+CREEP_MOVED = 0.5        # m it must have moved away from the closest gap while we stood
+CREEP_T = 0.3            # s both must hold
+CREEP_TARGET = 3.9       # m the speed law aims at; the brake's delay takes the car on to 3.2 - 3.5 m (sim)
+CREEP_V_MAX = 4.0 / 3.6  # m/s
+CREEP_BRAKE = 0.35       # m/s^2: the decel the approach speed is planned for
+CREEP_TAU = 0.8          # s
+CREEP_A_GO = 0.40        # m/s^2: enough for the hybrid to let go of the brake and roll
+CREEP_A_MIN = -0.60      # m/s^2
+CREEP_JUMP = 1.0         # m
+CREEP_ABORT_A = -1.0     # m/s^2: the rest of the plan brakes this hard - not our business any more
+CREEP_T_MAX = 15.0       # s
 
 
 class LaunchGap:
@@ -80,25 +106,71 @@ class LaunchGap:
     return self.offset
 
 
+class CreepUp:
+  def __init__(self, dt: float):
+    self.dt = dt
+    self.reset()
+
+  def reset(self):
+    self.gap_min: float | None = None  # the closest the lead was while we stood
+    self.t_trig = 0.0
+    self.t_active: float | None = None
+    self.gap_prev = 0.0
+    self.moved = False                 # the car has rolled during this creep
+
+  def update(self, v_ego: float, lead, a_target: float) -> float | None:
+    """the plan's acceleration while creeping up, or None"""
+    if lead is None or not lead.present:
+      self.reset()
+      return None
+    gap = lead.dRel
+    if self.t_active is None:
+      if v_ego >= V_EGO:
+        self.gap_min, self.t_trig = None, 0.0
+        return None
+      self.gap_min = gap if self.gap_min is None else min(self.gap_min, gap)
+      self.t_trig = self.t_trig + self.dt if gap >= CREEP_TRIGGER and gap - self.gap_min >= CREEP_MOVED else 0.0
+      if self.t_trig < CREEP_T:
+        return None
+      self.t_active, self.gap_prev, self.moved = 0.0, gap, False
+    self.t_active += self.dt
+    jumped = self.gap_prev - gap >= CREEP_JUMP
+    self.gap_prev = gap
+    self.moved |= v_ego >= V_EGO
+    room = gap - CREEP_TARGET
+    if (jumped or a_target < CREEP_ABORT_A or self.t_active > CREEP_T_MAX or v_ego > 2.0 * CREEP_V_MAX or
+        (self.moved and v_ego < V_EGO and room < 0.3) or (not self.moved and room < 0.3)):
+      self.reset()
+      self.gap_min = gap  # the next creep needs the lead to move again
+      return None
+    v_des = min(CREEP_V_MAX, (2.0 * CREEP_BRAKE * max(room, 0.0)) ** 0.5)
+    return min(max((v_des - v_ego) / CREEP_TAU, CREEP_A_MIN), CREEP_A_GO)
+
+
 class LaunchStart:
   def __init__(self, dt: float):
     self.dt = dt
     self.t = 0.0
     self.t_floor: float | None = None  # s since the launch, while the floor is active
+    self.creep_up = CreepUp(dt)
+    self.creep_a: float | None = None
 
   def update(self, should_stop: bool, v_ego: float, lead, a_target: float) -> bool:
     if v_ego < V_EGO and lead is not None and lead.present and lead.vLead > LEAD_V:
       self.t += self.dt
     else:
       self.t = 0.0
+    self.creep_a = self.creep_up.update(v_ego, lead, a_target)
     if self.t >= T_ON - 1e-6 and a_target > 0.0:
       if self.t_floor is None:
         self.t_floor = 0.0
       return False
-    return should_stop
+    return should_stop and self.creep_a is None
 
   def floor(self, a_target: float, v_ego: float, lead, a_max: float) -> float:
     """the plan's acceleration during a launch behind a lead that drives off: never less than the launch floor"""
+    if self.creep_a is not None:
+      a_target = max(a_target, min(self.creep_a, max(a_max, 0.0)))  # the lead moved up a little: creep after it
     if self.t_floor is None:
       return a_target
     self.t_floor += self.dt
