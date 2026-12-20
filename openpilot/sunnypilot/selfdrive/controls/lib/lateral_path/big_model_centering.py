@@ -30,7 +30,8 @@ Two parts, both only ever REDUCE the turn-in (they move the car towards the outs
 2. InsidePullOut: feedback on the measured position. When the camera sits more than DEADBAND towards the inside,
    lateral acceleration is taken off in proportion, up to a cap. It closes on its own as the car moves out. It acts
    only when it can trust what it reads: both lane lines above MIN_PROB for HOLD_T, a plausible lane width, in a
-   curve, not while the driver steers, signals or changes lane. Route 00000055 21:25 is the reason for those
+   curve, not while the driver steers, signals or changes lane (2026-12-20: the inside line alone is enough when the
+   lane width is remembered, see the constants). Route 00000055 21:25 is the reason for those
    conditions: there the tncr1 low-speed centering pushed 0.36 m/s^2 on lines seen at 0.1-0.5 and the car left the
    lane on the outside. When a condition drops, the correction fades instead of stepping.
 """
@@ -43,18 +44,35 @@ TIGHT_FRAC_V = [0.0, 0.06]
 TIGHT_V_BP = [60. * CV.KPH_TO_MS, 80. * CV.KPH_TO_MS]    # full below 60 km/h, none from 80
 TIGHT_V_V = [1.0, 0.0]
 
-MIN_PROB = 0.7           # both lane lines
+MIN_PROB = 0.7           # a lane line that is trusted
 WIDTH_RANGE = (2.8, 4.2)  # m
 CURVE_A_BP = [0.5, 0.8]  # m/s^2: no position feedback on straights and gentle bends, full from 0.8
 CURVE_A_V = [0.0, 1.0]
 V_BP = [25. * CV.KPH_TO_MS, 30. * CV.KPH_TO_MS, 60. * CV.KPH_TO_MS, 80. * CV.KPH_TO_MS]
 V_V = [0.0, 1.0, 1.0, 0.0]
 DEADBAND = 0.20          # m towards the inside that is left alone
-GAIN = 0.25              # m/s^2 taken off per metre beyond the deadband
-CAP = 0.30               # m/s^2
-CAP_FRAC = 0.15          # and never more than this share of the request
 HOLD_T = 0.5             # s the conditions must have held
 TAU = 0.6                # s, in and out
+
+# Owner 2026-12-20, impala v1.3 (runs as the big model): "it presses the inside line in places, especially LEFT curves
+# at about 40 km/h" - five of his six moving bookmarks are left curves at 33-45 km/h with the camera 0.63-0.86 m from
+# the left line (half the car is 0.91 m), mostly the second half of an S-bend in a 3.1 m lane. Routes 00000079-7c,
+# inside offset in curves of 0.8-1.5 m/s^2, left / right: 0.55 / 0.11 m at 30-37 km/h, 0.36 / 0.10 at 37-45, 0.18 /
+# 0.13 at 45-60, 0.14 / 0.06 at 60-80 (the car also sits 0.11-0.17 m left on straights below 60 km/h, which adds to
+# the cut in a left curve and hides it in a right one). With every adjustment off (02e9c728f4) it was 0.53 / 0.28 m at
+# 60-80 km/h, about 0.035 m per 1 % of turn-in. The pull-out did not catch the slow left curves for two reasons, both
+# changed here on his "do it":
+# 1. It needed BOTH lines. In a slow curve the OUTSIDE line is seen badly (median probability 0.40 at 30-37 km/h,
+#    0.58 at 37-45 in left curves) so it could act only 19 % / 32 % of the time there (71 % at 45-60, 97 % above 80).
+#    Now the inside line alone is enough, with the lane width remembered from when both lines were last trusted
+#    (filtered, valid for WIDTH_KEEP_T). No remembered width -> no correction, as before.
+# 2. It was weak: 0.25 m/s^2 per metre gave 0.09 m/s^2 (6 %) at 0.55 m inside. Now 0.6 per metre, capped at 0.45
+#    m/s^2 and at 25 % of the request.
+GAIN = 0.6               # m/s^2 taken off per metre beyond the deadband
+CAP = 0.45               # m/s^2
+CAP_FRAC = 0.25          # and never more than this share of the request
+WIDTH_TAU = 1.0          # s, filter on the remembered lane width
+WIDTH_KEEP_T = 10.0      # s the remembered width may be used after both lines were last trusted
 
 
 def tightness_bias(desired_curvature: float, v_ego: float) -> float:
@@ -68,22 +86,35 @@ class InsidePullOut:
     self.dt = dt
     self.ok_t = 0.0
     self.corr = 0.0  # m/s^2 taken off the magnitude of the request, >= 0
+    self.width = None  # m, lane width from when both lines were trusted
+    self.width_age = WIDTH_KEEP_T
 
   def target(self, desired_curvature: float, v_ego: float, model_v2) -> float | None:
     """m/s^2 to take off, or None when the lane lines cannot be trusted right now"""
+    self.width_age += self.dt
     if model_v2 is None or len(model_v2.laneLines) < 4 or len(model_v2.laneLineProbs) < 4:
       return None
     left, right = model_v2.laneLines[1], model_v2.laneLines[2]
     if len(left.y) == 0 or len(right.y) == 0:
       return None
-    if min(model_v2.laneLineProbs[1], model_v2.laneLineProbs[2]) < MIN_PROB:
-      return None
+    p_left, p_right = model_v2.laneLineProbs[1], model_v2.laneLineProbs[2]
     d_left, d_right = -left.y[0], right.y[0]
-    if not WIDTH_RANGE[0] < d_left + d_right < WIDTH_RANGE[1]:
-      return None
     a = desired_curvature * v_ego ** 2
-    left_of_centre = (d_right - d_left) / 2.
-    inside = left_of_centre if a < 0. else -left_of_centre   # a left curve has negative curvature: left = inside
+    if min(p_left, p_right) >= MIN_PROB:
+      width = d_left + d_right
+      if not WIDTH_RANGE[0] < width < WIDTH_RANGE[1]:
+        return None
+      self.width = width if self.width is None or self.width_age >= WIDTH_KEEP_T else \
+        self.width + (width - self.width) * min(self.dt / WIDTH_TAU, 1.)
+      self.width_age = 0.0
+      left_of_centre = (d_right - d_left) / 2.
+      inside = left_of_centre if a < 0. else -left_of_centre   # a left curve has negative curvature: left = inside
+    else:
+      # the outside line is not seen well enough: the inside line and the remembered lane width
+      p_in, d_in = (p_left, d_left) if a < 0. else (p_right, d_right)
+      if p_in < MIN_PROB or self.width is None or self.width_age >= WIDTH_KEEP_T or not 0. < d_in < self.width:
+        return None
+      inside = self.width / 2. - d_in
     scale = float(np.interp(abs(a), CURVE_A_BP, CURVE_A_V) * np.interp(v_ego, V_BP, V_V))
     return scale * min(GAIN * max(inside - DEADBAND, 0.), CAP, CAP_FRAC * abs(a))
 

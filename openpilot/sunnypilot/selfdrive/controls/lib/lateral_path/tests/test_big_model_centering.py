@@ -78,3 +78,24 @@ def test_comes_in_and_goes_out_without_a_step():
   steps = [abs(y - x) for x, y in zip(a + b, (a + b)[1:])]
   assert max(steps) <= CAP * DT / TAU + 1e-9
   assert b[-1] == pytest.approx(-2.2, abs=0.01)
+
+
+def test_inside_line_alone_with_the_remembered_lane_width():
+  from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.big_model_centering import WIDTH_KEEP_T
+  v = 40 * KPH
+  k = -1.6 / v ** 2                                                    # left curve
+  p = InsidePullOut(DT)
+  settle(p, 0.0, v, mv(1.55, 1.55), t=3.0)                             # straight, both lines: 3.1 m lane remembered
+  out = settle(p, k, v, mv(0.75, 2.4, p_right=0.4), t=4.0)             # outside line lost, 0.8 m inside by the left line
+  assert out * v ** 2 == pytest.approx(-1.6 + GAIN * (0.8 - DEADBAND), abs=0.01)
+  out = settle(p, k, v, mv(0.75, 2.4, p_right=0.4), t=WIDTH_KEEP_T)    # the width is too old by now: fades out
+  assert out == pytest.approx(k, rel=1e-3)
+  # the same in a right curve with the right line; the OUTSIDE line alone is never used
+  p = InsidePullOut(DT)
+  settle(p, 0.0, v, mv(1.55, 1.55), t=3.0)
+  out = settle(p, -k, v, mv(2.4, 0.75, p_left=0.4), t=4.0)
+  assert out * v ** 2 == pytest.approx(1.6 - GAIN * (0.8 - DEADBAND), abs=0.01)
+  p = InsidePullOut(DT)
+  settle(p, 0.0, v, mv(1.55, 1.55), t=3.0)
+  assert settle(p, k, v, mv(0.75, 2.4, p_left=0.4), t=4.0) == k        # left curve, only the right line seen
+  assert settle(p, k, v, mv(1.5, 2.4, p_right=0.4), t=4.0) == k        # inside line alone, car centred: untouched
