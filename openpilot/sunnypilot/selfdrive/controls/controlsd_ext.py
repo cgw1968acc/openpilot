@@ -20,7 +20,7 @@ from openpilot.sunnypilot.livedelay.helpers import get_lat_delay
 from openpilot.sunnypilot.modeld_v2.modeld_base import ModelStateBase
 from openpilot.sunnypilot.selfdrive.controls.lib.blinker_pause_lateral import BlinkerPauseLateral
 from openpilot.sunnypilot.selfdrive.controls.lib.highway_plan_curvature import HighwayPlanCurvature
-from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.model_switch import ModelHandover, SmallModelWeight
+from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.model_switch import CENTERING_ON, ModelHandover, SmallModelWeight
 from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_v0 import LatControlTorque as LatControlTorqueV0
 from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_split import LatControlTorqueSplit, SPLIT_ENABLED
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
@@ -211,7 +211,7 @@ class ControlsExt(ModelStateBase):
     # a model that has just taken over (big model failure) is eased in, see ModelHandover
     new_desired_curvature = self.model_handover.update(new_desired_curvature, self.desired_curvature, model_v2, v_ego, model_lat_active)
     # the tncr1 highway plan curvature belongs to the small model's tune (lateral_path/model_switch.py)
-    w = self.small_model_weight.update(model_v2, model_lat_active)
+    w = self.small_model_weight.update(model_v2, model_lat_active) if CENTERING_ON else 0.0
     plan_curvature = self.highway_plan_curvature.update(new_desired_curvature, model_v2, v_ego, model_lat_active and w > 0.0,
                                                         lane_change_state == log.LaneChangeState.off)
     return new_desired_curvature + w * (plan_curvature - new_desired_curvature)

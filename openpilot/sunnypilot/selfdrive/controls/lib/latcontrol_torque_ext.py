@@ -10,7 +10,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_ext_override 
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.corrections import LateralPathCorrections
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.curve_bias import apply_curve_outward_bias
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.big_model_centering import InsidePullOut, tightness_bias
-from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.model_switch import SmallModelWeight
+from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.model_switch import CENTERING_ON, SmallModelWeight
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.gains import KP_INTERP_TN, get_highway_friction_scale, \
   get_low_speed_ff_gain
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.nnlc_blend import get_nnlc_weight
@@ -83,7 +83,7 @@ class LatControlTorqueExt(NeuralNetworkLateralControl, LatControlTorqueExtOverri
   def ff_gain_sp(self, v_ego: float) -> float:
     """gain on the desired-lateral-accel feed-forward of the stock torque controller (lateral_path/gains.py): the
     tncr1 low-speed gain belongs to the tncr1 corrections, so it comes and goes with them (small model only)"""
-    if not self.tn_stock_controller:
+    if not self.tn_stock_controller or not CENTERING_ON:
       return 1.0
     return 1.0 + self.small_model_weight.w * (get_low_speed_ff_gain(v_ego) - 1.0)
 
@@ -103,6 +103,11 @@ class LatControlTorqueExt(NeuralNetworkLateralControl, LatControlTorqueExtOverri
     Small model: the tncr1 corrections. Big model: the model's line with the curve bias only. In between (FADE_T
     after the model changed) the two are blended, see lateral_path/model_switch.py."""
     self._v_ego = CS.vEgo
+    if not CENTERING_ON:  # owner 2026-12-20: the model's line untouched, see lateral_path/model_switch.py
+      self.path_corrections.update(desired_curvature, CS, False, self.model_v2)  # keeps the states reset
+      self.inside_pull_out.update(desired_curvature, CS.vEgo, None, False)
+      self.set_path_correction(desired_curvature, desired_curvature, CS.vEgo)
+      return desired_curvature
     w = self.small_model_weight.update(self.model_v2, active)
     big_model_curvature = self.big_model_curvature_sp(desired_curvature, CS, active, w < 1.0)
     if w <= 0.0:

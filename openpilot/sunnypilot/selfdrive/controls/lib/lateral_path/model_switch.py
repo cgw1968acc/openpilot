@@ -21,6 +21,17 @@ once. 1.0 = small model (tncr1 tune), 0.0 = big model.
 """
 FADE_T = 2.0  # s from one tune to the other
 
+# Owner 2026-12-20 (impala v1.3, low-speed curves good, but the car sat on the LEFT lane line at several bookmarks and
+# almost never on the right one): "could that come from the centring adjustments we made? Before any analysis I want
+# to remove all centring adjustments and observe; route analysis when I am home." So everything that moves the model's
+# line is off for BOTH models until those routes are analysed: the tncr1 correction chain (lane centering, low-speed
+# centering, trim, straight hold, curve outward bias, turn-exit limit, plan averaging, curvature jerk cap, highway
+# smoothing), the big-model curve bias / tightness bias / inside pull-out, the low-speed feed-forward gain and the
+# highway plan curvature. The torque controller gets the model's desired curvature unchanged, as upstream. What stays:
+# the controller's own gains (KP schedule, highway friction scale), the lane-change start rate and ModelHandover.
+# True restores the tune by model described above.
+CENTERING_ON = False
+
 
 class SmallModelWeight:
   def __init__(self, dt: float):
