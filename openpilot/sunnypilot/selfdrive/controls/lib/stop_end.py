@@ -83,6 +83,34 @@ The brake needs dead time + lag of about 0.5 s; with 0.50-0.63 s it either just 
 did the car roll on at -0.40 (the lightest was still slowing at -0.21). REL_LEAD_T 0.60 -> 0.68, the smallest step
 that moves the late ones (replayed on these logs: 0.60-0.81 s) towards the ones that were in time. A_END unchanged.
 
+Owner the same night: "a fixed 0.68 will not be jolt-free every time. It has to be timed for the last 0.3 s or so
+(given the delay of the command, when does it really have to be sent?): ease a little, then ease on to about -0.4."
+Measured with the device accelerometer on the 40 engaged stops of routes 00000079 .. 89 (the wheel speeds read 0 from
+0.5 kph, the car really stands 0.2 - 0.7 s after that; the accelerometer shows the instant and the rebound after it):
+  - 25 stops with a release. Jolt = still slowing at -0.32 .. -0.49 when the car stands, rebound 0.30 - 0.40 m/s^2
+    peak to peak; no jolt = -0.09 .. -0.24 and 0.05 - 0.19.
+  - the brake lets go 0.3 - 0.6 s after the command, differently every time, sooner from a firm hold (-1.1 and
+    firmer) than from a light one. With the 0.60 s rule the stops held at -0.7 .. -1.0 were a coin flip: five stood
+    before the brake let go (jolt), four after. So for a release that is FELT 0.3 s before the car stands the command
+    has to leave 0.6 - 0.9 s before; 0.68 is the single value nearest to that.
+  - when the brake does let go early the car crawls at -0.1 .. -0.25 for up to 1.5 s: releasing everything still
+    earlier trades the jolt for that tail.
+So the release is now in two steps, as he words it:
+  REL1_LEAD_T (1.0 s) before the car would stand   REL1_FRAC (0.4) of the way from the held command to A_END, over
+                                                   REL1_T: "ease a little" - early enough to be there whatever the
+                                                   brake's delay, and still firm enough that the car does not crawl
+  REL_LEAD_T (0.68 s, as before)                   the rest of the way to A_END over REL_T
+Monte Carlo on a plant with that spread (400 stops, held -0.65 .. -1.3, delay 0.30 - 0.55 s light / 0.12 - 0.45 s
+firm, -0.1 .. -0.3 real decel at A_END), stops that stand while still slowing at more than -0.45:
+  one step 0.60 s 39 %   one step 0.68 s 9 %   one step 0.80 s 0 % but 64 % crawl longer than 0.8 s
+  two steps 1.0 / 0.4 / 0.68: 0 % and 57 % (median crawl 0.95 s against 0.46 s for 0.68, 1.06 s for 0.80); when the
+  brake is taken to ignore a release smaller than 0.2: 5 % against 15 % for one step 0.68.
+The first step is only for the light holds, where the jolts were: all of it for a held command of REL1_A_FULL
+(-1.0) or lighter, none from REL1_A_NONE (-1.2) - a firm hold lets go quickly, never jolted on these routes and
+already crawls the longest, so its stop is exactly as before (same Monte Carlo: jolts 18 % -> 0 % for the light
+holds, 29 % -> 10 % with the ignored small release; firm holds 0 % both).
+It still only ever releases, and nothing changes above the speed at which the car is 1.0 s from standing.
+
 It starts when the car is below V_START and the system asks for at least A_MIN; a lighter brake (creeping in a queue)
 is left alone until it reaches A_MIN and is held there.
 
@@ -105,6 +133,11 @@ MIN_GAP = 2.0                # m to the lead that the held force must still leav
 A_END = -0.40                # m/s^2: the command through the stop instant; must still slow the car against creep (-0.34 rolled on)
 REL_LEAD_T = 0.68            # s before the car stands that the release is commanded: brake dead time 0.3 s + lag 0.2 s must fit in
 REL_T = 0.2                  # s the command takes from the held value to A_END
+REL1_LEAD_T = 1.0            # s before the car stands that the first, small part of the release is commanded
+REL1_FRAC = 0.4              # share of the way from the held command to A_END taken in that first part
+REL1_T = 0.3                 # s it takes
+REL1_A_NONE = -1.2           # m/s^2: a held command this firm or firmer has no first part (its brake lets go quickly)
+REL1_A_FULL = -1.0           # m/s^2: all of it from here on lighter
 REL_MIN_DECEL = 0.3          # m/s^2: floor for the deceleration used in the time-to-stand estimate
 EASE_FRAC = 0.0              # share of the held command taken off below 5 kph: 0.08 was driven and bought nothing
 EASE_RATE = 0.4              # m/s^3
@@ -117,6 +150,8 @@ class StopEndHold:
     self.a0 = A_MIN   # the held command
     self.cmd = A_MIN  # what is sent: a0, or on its way to A_END in the last moments
     self.rel_rate = 0.0
+    self.rel1 = None  # the level of the first, small release once it has begun
+    self.rel1_frac = 0.0
     self.hold = None  # the command on its way to the stock holding force, once the car has stood long enough
 
   def reset(self) -> None:
@@ -124,10 +159,11 @@ class StopEndHold:
     self.standstill_t = 0.0
     self.hold = None
     self.rel_rate = 0.0
+    self.rel1 = None
 
   def take_over(self, cmd: float) -> None:
     """the car has just come to a stand on another stop end (CreepStop): keep its value as the held one"""
-    self.holding, self.a0, self.cmd, self.rel_rate, self.hold = True, cmd, cmd, 0.0, None
+    self.holding, self.a0, self.cmd, self.rel_rate, self.hold, self.rel1 = True, cmd, cmd, 0.0, None, None
 
   def stop_distance(self, v: float) -> float:
     """m the held force needs from speed v"""
@@ -145,7 +181,7 @@ class StopEndHold:
         return accel  # a lighter brake than A_MIN, e.g. creeping: untouched
       self.holding = True
       self.a0, self.hold = accel, None
-      self.cmd, self.rel_rate = accel, 0.0
+      self.cmd, self.rel_rate, self.rel1 = accel, 0.0, None
     if self.hold is None and self.standstill_t >= HOLD_AFTER_STANDSTILL:
       self.hold = self.cmd
     if self.hold is not None:
@@ -153,11 +189,17 @@ class StopEndHold:
       return self.hold
     if self.rel_rate == 0.0 and not standstill:
       self.cmd = min(self.cmd + EASE_RATE * DT_CTRL, max(self.a0 * (1.0 - EASE_FRAC), self.cmd), max(A_END, self.cmd))
-    if self.rel_rate == 0.0 and self.cmd < A_END and not standstill and \
-       v_ego <= REL_LEAD_T * max(-a_ego, REL_MIN_DECEL):  # the car stands within REL_LEAD_T at its present decel
-      self.rel_rate = (A_END - self.cmd) / REL_T
+    decel = max(-a_ego, REL_MIN_DECEL)
+    if self.rel_rate == 0.0 and self.cmd < A_END and not standstill:
+      if v_ego <= REL_LEAD_T * decel:  # the car stands within REL_LEAD_T at its present decel: the rest of the way
+        self.rel_rate = (A_END - self.cmd) / REL_T
+      elif self.rel1 is None and v_ego <= REL1_LEAD_T * decel:  # within REL1_LEAD_T: the first, small part
+        self.rel1_frac = REL1_FRAC * float(np.interp(self.cmd, [REL1_A_NONE, REL1_A_FULL], [0.0, 1.0]))
+        self.rel1 = self.cmd + self.rel1_frac * (A_END - self.cmd)
     if self.rel_rate > 0.0:
       self.cmd = min(A_END, self.cmd + self.rel_rate * DT_CTRL)
+    elif self.rel1 is not None and not standstill:
+      self.cmd = min(self.rel1, self.cmd + self.rel1_frac * (A_END - self.a0) / REL1_T * DT_CTRL)
     if lead_gap is not None and lead_gap - self.stop_distance(max(v_ego, 0.0)) < MIN_GAP:
       return min(accel, self.cmd)  # too close for the held force: the stock command when it brakes harder
     return self.cmd

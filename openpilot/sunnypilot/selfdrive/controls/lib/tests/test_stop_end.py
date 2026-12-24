@@ -8,7 +8,7 @@ import pytest
 from openpilot.common.realtime import DT_CTRL
 from openpilot.sunnypilot.selfdrive.controls.lib import stop_end
 from openpilot.sunnypilot.selfdrive.controls.lib.stop_end import StopEndHold, V_START, HOLD_AFTER_STANDSTILL, HOLD_RATE, \
-  A_END, REL_LEAD_T, REL_T
+  A_END, REL_LEAD_T, REL_T, REL1_LEAD_T, REL1_FRAC, REL1_T
 
 KPH = 1 / 3.6
 
@@ -34,23 +34,40 @@ def test_nothing_changes_at_or_above_5_kph():
 def test_the_force_at_5_kph_is_held_whatever_the_system_asks_until_the_last_moments():
   h = StopEndHold()
   # route 0000004c first stop: -1.22 when the car comes below 5 kph; the planner's taper and the stopping ramp after it
-  seq = [(4.9, -1.22), (4.2, -1.1), (3.8, -1.03), (3.1, -0.9)]   # at -1.22 m/s^2 the car is REL_LEAD_T (0.68 s) from standing at 3.0 kph
+  seq = [(4.9, -1.22), (4.2, -1.1), (3.8, -1.03), (3.1, -0.9)]   # at -1.22 m/s^2 the car is REL_LEAD_T (0.68 s) from standing at 3.0 kph; a hold this firm has no first part
   assert [run(h, a, v * KPH, a_ego=-1.22) for v, a in seq] == [-1.22] * len(seq)   # nothing added, nothing taken away
 
 
-def test_released_once_in_the_last_moments_and_flat_through_the_stop():
+def test_a_light_hold_is_released_in_two_steps_and_flat_through_the_stop():
   h = StopEndHold()
   v, out = 4.9 * KPH, []
   while v > 0.:
-    out.append((v, run(h, -2.0 if v < 1.0 * KPH else -1.17, v, a_ego=-1.17)))   # the stock stopping ramp asks for more at the end
-    v -= 1.17 * DT_CTRL
-  first = next(i for i, (_, c) in enumerate(out) if c > -1.17)
-  assert out[first][0] == pytest.approx(REL_LEAD_T * 1.17, abs=0.02)
+    out.append((v, run(h, -2.0 if v < 1.0 * KPH else -0.9, v, a_ego=-0.9)))   # the stock stopping ramp asks for more at the end
+    v -= 0.9 * DT_CTRL
+  first = next(i for i, (_, c) in enumerate(out) if c > -0.9)
+  assert out[first][0] == pytest.approx(REL1_LEAD_T * 0.9, abs=0.02)              # "ease a little" 1.0 s ahead
   cmds = [c for _, c in out]
   assert all(b >= a for a, b in zip(cmds, cmds[1:]))                             # only ever released
-  assert max(b - a for a, b in zip(cmds, cmds[1:])) <= (1.17 + A_END) / REL_T * DT_CTRL + 1e-9
-  assert cmds[first + int(REL_T / DT_CTRL) + 1] == A_END and cmds[-1] == A_END   # there after REL_T, flat to the stop
+  mid = -0.9 + REL1_FRAC * (A_END + 0.9)
+  second = next(i for i, (v, _) in enumerate(out) if v <= REL_LEAD_T * 0.9)       # then the rest 0.68 s ahead
+  n1 = int(REL1_T / DT_CTRL) + 1
+  assert first + n1 < second                                                     # the first part is complete before it
+  assert cmds[first + n1:second] == [pytest.approx(mid)] * (second - first - n1)
+  assert max(b - a for a, b in zip(cmds, cmds[1:])) <= (0.9 + A_END) / REL_T * DT_CTRL + 1e-9
+  assert cmds[second + int(REL_T / DT_CTRL) + 1] == A_END and cmds[-1] == A_END  # there after REL_T, flat to the stop
   assert run(h, -2.0, 0.0, standstill=True) == A_END                             # the stop instant = the moment before
+
+
+def test_a_firm_hold_is_released_once_as_before():
+  h = StopEndHold()
+  v, out = 4.9 * KPH, []
+  while v > 0.:
+    out.append((v, run(h, -1.25, v, a_ego=-1.25)))
+    v -= 1.25 * DT_CTRL
+  first = next(i for i, (_, c) in enumerate(out) if c > -1.25)
+  assert out[first][0] == pytest.approx(REL_LEAD_T * 1.25, abs=0.02)
+  cmds = [c for _, c in out]
+  assert all(b >= a for a, b in zip(cmds, cmds[1:])) and cmds[first + int(REL_T / DT_CTRL) + 1] == A_END
 
 
 def test_the_release_follows_the_decel_the_car_has():
@@ -247,3 +264,16 @@ def test_a_little_more_brake_at_medium_speed_and_none_below_15_kph():
       assert m(a, v * KPH) <= a                                   # never lighter than what it was given
   xs = [m(-1.0, v * KPH) for v in [x / 10 for x in range(600, 49, -1)]]
   assert max(abs(a - b) for a, b in zip(xs, xs[1:], strict=False)) < 0.004   # no step on the way down
+
+
+def test_a_stop_already_inside_the_last_moments_goes_straight_to_the_end_value():
+  h = StopEndHold()   # comes below 5 kph so hard that it stands within REL_LEAD_T: no first step, one release
+  o = [run(h, -2.6, 4.9 * KPH, a_ego=-2.6) for _ in range(int(REL_T / DT_CTRL) + 2)]
+  assert h.rel1 is None and o[-1] == A_END and all(b >= a for a, b in zip(o, o[1:]))
+
+
+def test_the_first_part_never_goes_past_the_end_value_and_is_reset_with_the_hold():
+  h = StopEndHold()
+  o = [run(h, -0.45, 1.0 * KPH, a_ego=-0.3) for _ in range(60)]   # 0.93 s from standing: the first part only
+  assert -0.45 < o[0] < -0.449 and o[-1] == pytest.approx(-0.45 + REL1_FRAC * (A_END + 0.45)) and o[-1] < A_END
+  assert run(h, 0.3, 1.0 * KPH) == 0.3 and h.rel1 is None        # the lead moved off
