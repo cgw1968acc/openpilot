@@ -74,6 +74,15 @@ delay, held -0.77 / -1.10), car decel at the stop:
 So A_END -0.40 (firmer than the -0.34 that rolled on) and REL_LEAD_T 0.60: a little lighter than the stop he marked,
 not as far as the setting that rolled on.
 
+Owner 2026-12-24 on 7de3a725 (route 00000089, eight engaged stops, one of them bookmarked): "the middle is better, what
+is left is a slight jolt at the very end". The release was commanded 0.60 s ahead by the estimate in every stop, but
+how long before the wheels stood it really was, and what the car's decel was 0.1 s before standing:
+  0.82 s -0.40   0.75 s -0.21   0.77 s -0.39          (released in time: no jolt)
+  0.50 s -0.71   0.63 s -0.58   0.63 s -0.72   0.52 s -0.62 (the bookmarked one)   0.34 s -0.45
+The brake needs dead time + lag of about 0.5 s; with 0.50-0.63 s it either just makes it or not. In none of the eight
+did the car roll on at -0.40 (the lightest was still slowing at -0.21). REL_LEAD_T 0.60 -> 0.68, the smallest step
+that moves the late ones (replayed on these logs: 0.60-0.81 s) towards the ones that were in time. A_END unchanged.
+
 It starts when the car is below V_START and the system asks for at least A_MIN; a lighter brake (creeping in a queue)
 is left alone until it reaches A_MIN and is held there.
 
@@ -94,7 +103,7 @@ HOLD_AFTER_STANDSTILL = 1.0  # s standing before the holding force is built
 HOLD_RATE = 1.0              # m/s^3 towards the stock holding force
 MIN_GAP = 2.0                # m to the lead that the held force must still leave
 A_END = -0.40                # m/s^2: the command through the stop instant; must still slow the car against creep (-0.34 rolled on)
-REL_LEAD_T = 0.60            # s before the car stands that the release is commanded: brake dead time 0.3 s + lag 0.2 s must fit in
+REL_LEAD_T = 0.68            # s before the car stands that the release is commanded: brake dead time 0.3 s + lag 0.2 s must fit in
 REL_T = 0.2                  # s the command takes from the held value to A_END
 REL_MIN_DECEL = 0.3          # m/s^2: floor for the deceleration used in the time-to-stand estimate
 EASE_FRAC = 0.0              # share of the held command taken off below 5 kph: 0.08 was driven and bought nothing
@@ -300,11 +309,25 @@ MID_V_BP = [15.0 / 3.6, 20.0 / 3.6, 40.0 / 3.6, 50.0 / 3.6]   # m/s
 MID_V_W = [0.0, 1.0, 1.0, 0.0]
 MID_A_NONE = -0.10           # m/s^2
 MID_A_FULL = -0.40           # m/s^2
+# Owner 2026-12-24 evening, after route 00000089: "in the more urgent stops the middle should brake a little harder.
+# Do not change the middle of the stops that are not urgent." On that route the ordinary stops asked -0.6 .. -1.2 in
+# the middle (15-50 kph) and the urgent ones (lead braking at -2.2 .. -2.4, or a standing lead) -1.4 .. -1.9. So a
+# second small addition that depends on how hard the system itself already brakes: nothing on a command lighter than
+# HARD_A_NONE, HARD_ADD from HARD_A_FULL, linear in between - no step when a stop becomes urgent. In speed it comes in
+# from 15 to 20 kph like the one above (nothing from 15 kph down: the end of the stop stays as it is), stays to 60 kph
+# and is gone at 80. It only adds; it fades out with the speed at about 0.2 m/s^3 in such a stop.
+HARD_ADD = 0.10              # m/s^2
+HARD_A_NONE = -1.30          # m/s^2: every ordinary stop of route 00000089 is lighter than this in the middle
+HARD_A_FULL = -1.80          # m/s^2
+HARD_V_BP = [15.0 / 3.6, 20.0 / 3.6, 60.0 / 3.6, 80.0 / 3.6]  # m/s
+HARD_V_W = [0.0, 1.0, 1.0, 0.0]
 
 
 def mid_brake_add(accel: float, v_ego: float) -> float:
-  if accel >= MID_A_NONE or v_ego <= MID_V_BP[0] or v_ego >= MID_V_BP[-1]:
+  if accel >= MID_A_NONE or v_ego <= MID_V_BP[0]:
     return accel
   w_v = float(np.interp(v_ego, MID_V_BP, MID_V_W))
   w_a = min(1.0, (MID_A_NONE - accel) / (MID_A_NONE - MID_A_FULL))
-  return accel - MID_ADD * w_v * w_a
+  hard_v = float(np.interp(v_ego, HARD_V_BP, HARD_V_W))
+  hard_a = min(1.0, max(0.0, (HARD_A_NONE - accel) / (HARD_A_NONE - HARD_A_FULL)))
+  return accel - MID_ADD * w_v * w_a - HARD_ADD * hard_v * hard_a
