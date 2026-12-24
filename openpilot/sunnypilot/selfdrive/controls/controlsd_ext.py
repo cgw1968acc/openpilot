@@ -199,7 +199,7 @@ class ControlsExt(ModelStateBase):
         self.stop_end.take_over(self.creep_cmd)  # standing: its last value is kept, then built to the holding force
       self.creep_cmd = None
     if long_active and not CS.gasPressed and not CS.standstill:
-      accel = mid_brake_add(accel, CS.vEgo)  # +0.05 brake between 15 and 5 kph
+      accel = mid_brake_add(accel, CS.vEgo)  # +0.05 brake between 20 and 40 kph, nothing from 15 kph down
     return self.stop_end.update(accel, CS.vEgo, CS.standstill, CS.gasPressed, long_active, gap, CS.aEgo)
 
   def desired_curvature_sp(self, new_desired_curvature: float, model_v2, v_ego: float, model_lat_active: bool) -> float:

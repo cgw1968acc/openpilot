@@ -281,25 +281,30 @@ class CreepStop:
     return self.a - self.extra * float(np.interp(v_ego, STALL_END_V, STALL_END_W))
 
 
-# ---- a little more brake between 15 and 5 kph (owner 2026-12-19: "add 0.05 to the braking force at every speed from
-# 15 to 5 kph and let me try it") ----
-# Routes 00000076 / 78, 13 stops: the command is nearly flat there, median -1.24 at 15 kph, -1.20 at 8, -1.08 at 5.
-# MID_ADD is added to a braking command between MID_V_LO and MID_V_HI; it fades in over MID_V_FADE above 15 kph and
-# with the size of the brake itself (nothing on a command lighter than MID_A_NONE, all of it from MID_A_FULL), so
-# coasting or a touch of brake in a queue does not become a brake. Below 5 kph it stays on a command StopEndHold
-# holds (A_MIN or firmer), so the value latched at 5 kph is the one the car had just above - no step there; a lighter
-# brake below 5 kph (creeping in a queue) gets nothing. The soft stop after a gas creep (CreepStop) is not touched.
+# ---- a little more brake at medium speed, none below 15 kph ----
+# History: owner 2026-12-19 "add 0.05 to the braking force at every speed from 15 to 5 kph and let me try it" (routes
+# 00000076 / 78, 13 stops: the command nearly flat there, -1.24 at 15 kph, -1.20 at 8, -1.08 at 5) -> +0.05 from 15 to
+# 5 kph.
+# Owner 2026-12-24, after driving it: "what needs changing is the low-speed end: it now nearly always brakes rather
+# hard at 15-10 kph. Brake a little more in the medium speed range (the smallest correction) and BELOW 15 kph ease a
+# little instead. Tune it just as I word it, no big program changes." Routes 0000007d-88 and 7a-7c (7 engaged stops
+# from above 30 kph, no pedals - mostly motorway days): command median -0.65 at 30 kph, -0.95 at 25, -1.05 at 20,
+# -1.07 at 17-15, -1.09..-1.11 at 13-8, -1.08 at 6: the middle is light and everything is asked for from 20 kph down.
+# So the same 0.05 moves up: it is now added between 20 and 40 kph (fading in 50 -> 40 and out 20 -> 15) and nothing is
+# added from 15 kph down - 0.05 lighter there than what he drove. It never makes a brake lighter than the planner's
+# (owner's rule: no layer brakes less than the planner). As before it scales with the size of the brake itself
+# (nothing on a command lighter than MID_A_NONE, all of it from MID_A_FULL), so coasting or a touch of brake in
+# traffic does not become a brake. The soft stop after a gas creep (CreepStop) is not touched.
 MID_ADD = 0.05               # m/s^2
-MID_V_LO = 5.0 / 3.6         # m/s
-MID_V_HI = 15.0 / 3.6        # m/s
-MID_V_FADE = 2.0 / 3.6       # m/s above MID_V_HI over which it fades in
+MID_V_BP = [15.0 / 3.6, 20.0 / 3.6, 40.0 / 3.6, 50.0 / 3.6]   # m/s
+MID_V_W = [0.0, 1.0, 1.0, 0.0]
 MID_A_NONE = -0.10           # m/s^2
 MID_A_FULL = -0.40           # m/s^2
 
 
 def mid_brake_add(accel: float, v_ego: float) -> float:
-  if accel >= MID_A_NONE or v_ego >= MID_V_HI + MID_V_FADE or (v_ego < MID_V_LO and accel > A_MIN):
+  if accel >= MID_A_NONE or v_ego <= MID_V_BP[0] or v_ego >= MID_V_BP[-1]:
     return accel
-  w_v = min(1.0, (MID_V_HI + MID_V_FADE - v_ego) / MID_V_FADE)
+  w_v = float(np.interp(v_ego, MID_V_BP, MID_V_W))
   w_a = min(1.0, (MID_A_NONE - accel) / (MID_A_NONE - MID_A_FULL))
   return accel - MID_ADD * w_v * w_a

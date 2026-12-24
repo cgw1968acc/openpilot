@@ -231,17 +231,19 @@ def test_a_soft_stop_that_does_not_stop_the_car_is_given_up():
   assert c.update(-1.2, 2 * KPH, False, False, True, stop_end.CREEP_HARD_GAP, a_ego=-0.4) is None  # the lead is too close
 
 
-def test_a_little_more_brake_between_15_and_5_kph():
+def test_a_little_more_brake_at_medium_speed_and_none_below_15_kph():
   m = stop_end.mid_brake_add
-  for v in (5.0, 8.0, 12.0, 15.0):
+  for v in (20.0, 25.0, 30.0, 40.0):
     assert m(-1.2, v * KPH) == pytest.approx(-1.25) and m(-0.4, v * KPH) == pytest.approx(-0.45)
-  assert m(-1.2, 16.0 * KPH) == pytest.approx(-1.225)             # fading in from 17 kph
-  for v in (17.0, 30.0, 80.0):
-    assert m(-1.2, v * KPH) == -1.2                               # nothing above
-  assert m(-1.2, 4.9 * KPH) == pytest.approx(-1.25)               # what StopEndHold latches at 5 kph: no step
-  assert m(-0.3, 4.9 * KPH) == -0.3                               # a light brake below 5 kph (a queue): untouched
+  assert m(-1.2, 45.0 * KPH) == pytest.approx(-1.225)             # fading in from 50 kph
+  assert m(-1.2, 17.5 * KPH) == pytest.approx(-1.225)             # and out toward 15 kph
+  for v in (0.5, 3.0, 4.9, 5.0, 8.0, 12.0, 15.0, 50.0, 80.0):
+    assert m(-1.2, v * KPH) == -1.2 and m(-0.3, v * KPH) == -0.3  # nothing from 15 kph down (owner 2026-12-24), nor fast
   for a in (0.5, 0.0, -0.05, -0.10):
-    assert m(a, 10 * KPH) == a                                    # coasting / accelerating: untouched
-  assert m(-0.25, 10 * KPH) == pytest.approx(-0.275)              # a light brake gets half
-  xs = [m(-1.0, v * KPH) for v in [x / 10 for x in range(300, 49, -1)]]
+    assert m(a, 30 * KPH) == a                                    # coasting / accelerating: untouched
+  assert m(-0.25, 30 * KPH) == pytest.approx(-0.275)              # a light brake gets half
+  for a in (-0.2, -0.6, -1.2, -2.5):
+    for v in range(0, 130):
+      assert m(a, v * KPH) <= a                                   # never lighter than what it was given
+  xs = [m(-1.0, v * KPH) for v in [x / 10 for x in range(600, 49, -1)]]
   assert max(abs(a - b) for a, b in zip(xs, xs[1:], strict=False)) < 0.004   # no step on the way down
