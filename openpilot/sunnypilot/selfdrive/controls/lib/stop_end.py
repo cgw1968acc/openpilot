@@ -309,25 +309,11 @@ MID_V_BP = [15.0 / 3.6, 20.0 / 3.6, 40.0 / 3.6, 50.0 / 3.6]   # m/s
 MID_V_W = [0.0, 1.0, 1.0, 0.0]
 MID_A_NONE = -0.10           # m/s^2
 MID_A_FULL = -0.40           # m/s^2
-# Owner 2026-12-24 evening, after route 00000089: "in the more urgent stops the middle should brake a little harder.
-# Do not change the middle of the stops that are not urgent." On that route the ordinary stops asked -0.6 .. -1.2 in
-# the middle (15-50 kph) and the urgent ones (lead braking at -2.2 .. -2.4, or a standing lead) -1.4 .. -1.9. So a
-# second small addition that depends on how hard the system itself already brakes: nothing on a command lighter than
-# HARD_A_NONE, HARD_ADD from HARD_A_FULL, linear in between - no step when a stop becomes urgent. In speed it comes in
-# from 15 to 20 kph like the one above (nothing from 15 kph down: the end of the stop stays as it is), stays to 60 kph
-# and is gone at 80. It only adds; it fades out with the speed at about 0.2 m/s^3 in such a stop.
-HARD_ADD = 0.10              # m/s^2
-HARD_A_NONE = -1.30          # m/s^2: every ordinary stop of route 00000089 is lighter than this in the middle
-HARD_A_FULL = -1.80          # m/s^2
-HARD_V_BP = [15.0 / 3.6, 20.0 / 3.6, 60.0 / 3.6, 80.0 / 3.6]  # m/s
-HARD_V_W = [0.0, 1.0, 1.0, 0.0]
 
 
 def mid_brake_add(accel: float, v_ego: float) -> float:
-  if accel >= MID_A_NONE or v_ego <= MID_V_BP[0]:
+  if accel >= MID_A_NONE or v_ego <= MID_V_BP[0] or v_ego >= MID_V_BP[-1]:
     return accel
   w_v = float(np.interp(v_ego, MID_V_BP, MID_V_W))
   w_a = min(1.0, (MID_A_NONE - accel) / (MID_A_NONE - MID_A_FULL))
-  hard_v = float(np.interp(v_ego, HARD_V_BP, HARD_V_W))
-  hard_a = min(1.0, max(0.0, (HARD_A_NONE - accel) / (HARD_A_NONE - HARD_A_FULL)))
-  return accel - MID_ADD * w_v * w_a - HARD_ADD * hard_v * hard_a
+  return accel - MID_ADD * w_v * w_a

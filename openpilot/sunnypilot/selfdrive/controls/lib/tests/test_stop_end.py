@@ -242,17 +242,6 @@ def test_a_little_more_brake_at_medium_speed_and_none_below_15_kph():
   for a in (0.5, 0.0, -0.05, -0.10):
     assert m(a, 30 * KPH) == a                                    # coasting / accelerating: untouched
   assert m(-0.25, 30 * KPH) == pytest.approx(-0.275)              # a light brake gets half
-  for a in (-0.3, -0.8, -1.2, -1.3):
-    for v in range(0, 130):
-      assert m(a, v * KPH) >= a - 0.05 - 1e-9                     # a stop that is not urgent: only the 0.05, as before
-  for v in (20.0, 30.0, 40.0):
-    assert m(-1.8, v * KPH) == pytest.approx(-1.95) and m(-2.5, v * KPH) == pytest.approx(-2.65)   # urgent: 0.10 more
-    assert m(-1.55, v * KPH) == pytest.approx(-1.65)              # half of it half way
-  assert m(-2.0, 60.0 * KPH) == pytest.approx(-2.10) and m(-2.0, 70.0 * KPH) == pytest.approx(-2.05)
-  for v in (0.5, 5.0, 10.0, 15.0, 80.0, 120.0):
-    assert m(-2.0, v * KPH) == -2.0                               # nothing from 15 kph down, nor on the highway
-  ys = [m(-2.0, v * KPH) for v in [x / 10 for x in range(900, 49, -1)]]
-  assert max(abs(a - b) for a, b in zip(ys, ys[1:], strict=False)) < 0.004   # no step on the way down in an urgent stop
   for a in (-0.2, -0.6, -1.2, -2.5):
     for v in range(0, 130):
       assert m(a, v * KPH) <= a                                   # never lighter than what it was given
