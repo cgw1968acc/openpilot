@@ -84,15 +84,27 @@ def test_lead_limit_is_never_below_the_model_never_above_the_margin_and_fades():
   assert -2.0 < lead_stop_limit(-1.75, -0.4, v, 9.0, 0.0) < -0.5 - 0.5      # half way through the urgency fade
 
 
-def test_planner_hook_reads_the_real_radar_lead_message():
-  """the hook is handed radarState.leadOne: a wrong field name there stops plannerd on the car"""
+def test_planner_hook_reads_the_real_messages():
+  """the hook is handed radarState.leadOne and modelV2: a wrong field name there stops plannerd on the car"""
   from openpilot.cereal import log
   from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
+  from openpilot.sunnypilot.selfdrive.controls.lib.stop_line import StopLine, LINE_MARGIN
+  p = LongitudinalPlannerSP.__new__(LongitudinalPlannerSP)
+  p.stop_line = StopLine(0.05)
   lead = log.RadarState.new_message().leadOne
   lead.present, lead.dRel, lead.vLead = True, 9.9, 0.0
   cands = [(-0.4, "mpc", False), (0.5, "cruise", False), (-1.1, "e2e", False)]
-  out = LongitudinalPlannerSP.model_accel_candidate_sp(cands, "e2e", 0.0, 6.7 * KPH, lead)
+  out = p.model_accel_candidate_sp(cands, "e2e", 0.0, 6.7 * KPH, lead)
   assert out[2][0] == pytest.approx(-0.4 - LEAD_MARGIN) and out[:2] == cands[:2]
   lead.present = False
-  assert LongitudinalPlannerSP.model_accel_candidate_sp(cands, "e2e", 0.0, 6.7 * KPH, lead) == cands
-  assert LongitudinalPlannerSP.model_accel_candidate_sp(cands, "e2e", 0.0, 6.7 * KPH) == cands
+  assert p.model_accel_candidate_sp(cands, "e2e", 0.0, 6.7 * KPH, lead) == cands
+  assert p.model_accel_candidate_sp(cands, "e2e", 0.0, 6.7 * KPH) == cands
+  md = log.ModelDataV2.new_message()                         # a real model message that plans a stop 15 m ahead
+  md.position.x, md.velocity.x = [0.0, 8.0, 15.0, 15.0], [5.0, 2.5, 0.0, 0.0]
+  v = 20 * KPH
+  out = None
+  for k in range(100):
+    md.frameId = k + 1
+    p.stop_line.odo = 0.0
+    out = p.model_accel_candidate_sp([(0.5, "cruise", False), (-1.0, "e2e", False)], "e2e", 0.0, v, lead, md, False)
+  assert out[1][0] == pytest.approx(-v ** 2 / (2 * (15.0 - LINE_MARGIN)), abs=1e-3)

@@ -127,7 +127,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop),
                   (output_a_target_e2e, LongitudinalPlanSource.e2e, output_should_stop_e2e)]
     candidates.append(self.accel_profile_candidate_sp(sm, v_ego))  # sunnypilot hook: ECO / NORMAL / SPORT acceleration ceiling
-    candidates = self.model_accel_candidate_sp(candidates, LongitudinalPlanSource.e2e, curve_offset, v_ego, sm['radarState'].leadOne)  # sunnypilot hook: the model slows, it does not hold back
+    candidates = self.model_accel_candidate_sp(candidates, LongitudinalPlanSource.e2e, curve_offset, v_ego, sm['radarState'].leadOne, sm['modelV2'], sm['carState'].gasPressed)  # sunnypilot hook: the model slows, it does not hold back
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     self.output_should_stop = self.launch_start.update(any(should_stop for _, _, should_stop in candidates), v_ego,

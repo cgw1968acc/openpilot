@@ -20,6 +20,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.ev_glide import EvGlide
 from openpilot.sunnypilot.selfdrive.controls.lib.launch_start import LaunchStart
 from openpilot.sunnypilot.selfdrive.controls.lib.model_accel import lead_stop_limit, model_accel_candidate
 from openpilot.sunnypilot.selfdrive.controls.lib.stop_hold import StopHold
+from openpilot.sunnypilot.selfdrive.controls.lib.stop_line import StopLine
 from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 from openpilot.sunnypilot.models.helpers import get_active_bundle
 
@@ -54,6 +55,7 @@ class LongitudinalPlannerSP:
     self.accel_profile = AccelProfile(mpc.dt, 2.0)  # ceiling by the ECO / NORMAL / SPORT switch, see accel_profile.py
     self.cruise_decel = CruiseDecel()  # deceleration to a lowered set speed by drive mode, see cruise_decel.py
     self.ev_glide = EvGlide(mpc.dt)  # eco: a light lift that lets the hybrid stop its engine, see ev_glide.py
+    self.stop_line = StopLine(mpc.dt)  # a stop with no lead ends a little before the model's stop point, see stop_line.py
     self.launch_start = LaunchStart(mpc.dt)  # leave the standstill hold when the lead drives off, see launch_start.py
 
   # LongitudinalPlanner assigns this every frame: a release shorter than the debounce keeps the stop
@@ -65,16 +67,19 @@ class LongitudinalPlannerSP:
   def output_should_stop(self, should_stop: bool) -> None:
     self.stop_hold.update(should_stop)
 
-  @staticmethod
-  def model_accel_candidate_sp(candidates: list, e2e_source, curve_offset: float, v_ego: float, lead=None) -> list:
+  def model_accel_candidate_sp(self, candidates: list, e2e_source, curve_offset: float, v_ego: float, lead=None,
+                               model_v2=None, gas_pressed: bool = False) -> list:
     """the model's entry in the 'lowest wins' list: it counts when it asks to slow down, not when it only declines to
-    speed up, and behind a lead at low speed it does not brake much more than the distance asks for (model_accel.py)"""
+    speed up, behind a lead at low speed it does not brake much more than the distance asks for (model_accel.py), and
+    a stop it makes with no lead ends a little before its own stop point (stop_line.py)"""
     others = min(c[0] for c in candidates if c[1] != e2e_source)
     gap, v_lead = (lead.dRel, lead.vLead) if lead is not None and lead.present else (None, 0.0)
 
     def model(c):
-      return lead_stop_limit(model_accel_candidate(c[0], others, curve_offset, c[2], v_ego), others, v_ego, gap, v_lead)
-    return [(model(c), c[1], c[2]) if c[1] == e2e_source else c for c in candidates]
+      a = lead_stop_limit(model_accel_candidate(c[0], others, curve_offset, c[2], v_ego), others, v_ego, gap, v_lead)
+      a, should_stop = self.stop_line.update(a, c[2], v_ego, model_v2, gas_pressed, gap)
+      return a, c[1], should_stop
+    return [model(c) if c[1] == e2e_source else c for c in candidates]
 
   def accel_profile_candidate_sp(self, sm: messaging.SubMaster, v_ego: float) -> tuple:
     """one more candidate for the planner's 'lowest wins' list: the drive-mode acceleration ceiling, and in eco the
