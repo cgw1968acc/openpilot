@@ -11,7 +11,7 @@ from openpilot.common.realtime import DT_CTRL
 from openpilot.sunnypilot.selfdrive.controls.lib import stop_end
 from openpilot.sunnypilot.selfdrive.controls.lib.stop_end import StopEndHold, V_START, HOLD_AFTER_STANDSTILL, HOLD_RATE, \
   A_END, REL_LEAD_T, REL_T, REL1_LEAD_T, REL1_FRAC, REL1_T, GlideIn, GLIDE_ARM_T, GLIDE_RATE_EASE, GLIDE_RATE_FIRM, \
-  GLIDE_V_END, GLIDE_ROLL_A
+  GLIDE_V_END, GLIDE_ROLL_A, GLIDE_END_T, GLIDE_END_RATE
 
 KPH = 1 / 3.6
 
@@ -406,7 +406,7 @@ def test_glide_is_never_firmer_than_the_given_command_and_goes_back_when_more_is
   assert min(vals) > -1.1 and outs[-1] is None
 
 
-def test_glide_keeps_rolling_when_far_and_ends_on_the_end_value():
+def test_glide_keeps_rolling_when_far_and_adds_nothing_in_the_last_moment():
   g = GlideIn()
   glide_arm(g, accel=-0.6, v=5.5 * KPH, gap=9.0)
   for _ in range(400):
@@ -415,13 +415,18 @@ def test_glide_keeps_rolling_when_far_and_ends_on_the_end_value():
   for _ in range(300):
     out = g.update(-0.6, 3.0 * KPH, 4.5, 0.0)              # near now: braking again
   assert out < -0.05
-  prev = out
-  for _ in range(100):
-    out = g.update(-0.6, GLIDE_V_END - 0.05, 3.7, 0.0)
-    assert prev - out <= GLIDE_RATE_FIRM * DT_CTRL + 1e-9
+  g.out = light = -0.20                                    # route 95, 15:08: eased to -0.20 when 2 kph is reached
+  for _ in range(int(GLIDE_END_T / DT_CTRL)):
+    assert g.update(-0.6, GLIDE_V_END - 0.05, 3.9, 0.0) == light      # kept: no rise before the car stands
+  prev = light
+  for _ in range(200):                                     # still rolling after all that time: slowly on to A_END
+    out = g.update(-0.6, GLIDE_V_END - 0.05, 3.9, 0.0)
+    assert 0.0 <= prev - out <= GLIDE_END_RATE * DT_CTRL + 1e-9
     prev = out
-  assert out == pytest.approx(min(A_END, out))
-  assert out <= A_END + 1e-9
+  assert out == pytest.approx(A_END)
+  g.out = -0.55                                            # a firmer value is kept as well
+  g.end_t = 0.0
+  assert g.update(-0.6, GLIDE_V_END - 0.05, 3.9, 0.0) == -0.55
 
 
 def test_glide_ends_when_the_lead_is_gone_or_the_planner_drives_on():

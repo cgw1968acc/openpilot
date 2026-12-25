@@ -448,11 +448,16 @@ class EndGapTrim:
 #   the command moves to the one that stands the car there (v^2 / 2 room, / TRIM_PLANT), GLIDE_RATE_EASE lighter or
 #   GLIDE_RATE_FIRM firmer per second, and is never firmer than the command it was given;
 #   below GLIDE_V_ROLL with more than GLIDE_ROLL_ROOM to go it may come off the brake altogether (up to GLIDE_ROLL_A)
-#   so that the car keeps rolling at walking pace; below GLIDE_V_END the command goes to A_END and stays;
+#   so that the car keeps rolling at walking pace; below GLIDE_V_END the command is kept as it is until the car
+#   stands (only when it still rolls after GLIDE_END_T does it go on to A_END, at GLIDE_END_RATE);
 #   when the given command has to be firmer than GLIDE_BACK more than that, or the lead is gone, or the planner wants
 #   to drive on, it goes back to the given command at GLIDE_RATE_FIRM.
 # The 5 kph hold is not used on such a stop: the caller resets StopEndHold and hands it the last value at standstill,
 # as for CreepStop. A stop that is projected to end within GLIDE_ARM of GLIDE_GAP never gets here.
+# First drive (route 00000095, 15:08 bookmark, "a jolt at that stop"): the glide had eased to -0.20 at 2 kph and the
+# rule of the first version, "below 2 kph on to A_END", put -0.40 back in the last 0.7 s; accelerometer -0.26 0.8 s
+# before the stand, -0.50 .. -0.60 at it, +0.34 of rebound. The car was slowing by 0.3 - 0.4 on the -0.20 .. -0.27
+# sent and stood at 3.8 m. Hence: nothing is added at the end.
 # Host closed loop (long1224/sim/ex28.py, real code), 20 stops, model limit of model_accel.py included - see the
 # commit message for the figures.
 GLIDE_V_ON = 12.0 / 3.6      # m/s: decided from here down
@@ -469,6 +474,8 @@ GLIDE_ROLL_ROOM = 2.0        # m
 GLIDE_ROLL_A = 0.10          # m/s^2
 GLIDE_ROLL_K = 0.6           # 1/s
 GLIDE_V_END = 2.0 / 3.6      # m/s
+GLIDE_END_T = 2.5            # s below GLIDE_V_END before anything is added
+GLIDE_END_RATE = 0.3         # m/s^3
 
 
 class GlideIn:
@@ -476,9 +483,10 @@ class GlideIn:
     self.armed = False
     self.out = None   # the command while it decides or hands back
     self.arm_t = 0.0
+    self.end_t = 0.0  # s below GLIDE_V_END
 
   def reset(self) -> None:
-    self.armed, self.out, self.arm_t = False, None, 0.0
+    self.armed, self.out, self.arm_t, self.end_t = False, None, 0.0, 0.0
 
   def update(self, accel: float, v_ego: float, lead_gap: float | None, v_lead: float = 0.0) -> float | None:
     """the command, or None when it does not apply (then the ordinary stop end decides)"""
@@ -497,9 +505,12 @@ class GlideIn:
         return None
       self.armed, self.out, self.arm_t = True, accel, 0.0
     room = lead_gap + travel - GLIDE_GAP - v_ego * GLIDE_ANSWER_T
-    if v_ego < GLIDE_V_END:
-      self.out = max(min(self.out, A_END), self.out - GLIDE_RATE_FIRM * DT_CTRL)  # the last moment: on to A_END, then kept
+    if v_ego < GLIDE_V_END:  # the last moment: the command is kept as it is, nothing is added before the car stands
+      self.end_t += DT_CTRL
+      if self.end_t > GLIDE_END_T:  # still rolling after all that time: slowly on to A_END
+        self.out = max(min(self.out, A_END), self.out - GLIDE_END_RATE * DT_CTRL)
       return self.out
+    self.end_t = 0.0
     need = -v_ego ** 2 / (2.0 * max(room, 0.3)) / TRIM_PLANT
     if v_ego < GLIDE_V_ROLL and room > GLIDE_ROLL_ROOM:
       need = min(GLIDE_ROLL_A, GLIDE_ROLL_K * (GLIDE_V_ROLL - v_ego))  # far yet: keep rolling at walking pace
