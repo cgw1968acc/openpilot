@@ -99,3 +99,43 @@ def test_inside_line_alone_with_the_remembered_lane_width():
   settle(p, 0.0, v, mv(1.55, 1.55), t=3.0)
   assert settle(p, k, v, mv(0.75, 2.4, p_left=0.4), t=4.0) == k        # left curve, only the right line seen
   assert settle(p, k, v, mv(1.5, 2.4, p_right=0.4), t=4.0) == k        # inside line alone, car centred: untouched
+
+
+def test_straight_centre_pulls_towards_the_lane_centre_in_proportion():
+  from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path import big_model_centering as b
+  v = 45 * KPH
+  right = settle(b.StraightCentre(DT), 0.0, v, mv(1.85, 1.45))                # 0.20 m right of the centre
+  assert right * v ** 2 == pytest.approx(-b.STRAIGHT_GAIN * (0.20 - b.STRAIGHT_DEADBAND))   # negative = to the left
+  left = settle(b.StraightCentre(DT), 0.0, v, mv(1.45, 1.85))
+  assert left == pytest.approx(-right)
+  assert settle(b.StraightCentre(DT), 0.0, v, mv(1.69, 1.61)) == 0.0          # inside the deadband
+  far = settle(b.StraightCentre(DT), 0.0, v, mv(2.3, 1.2))
+  assert far * v ** 2 == pytest.approx(-b.STRAIGHT_CAP)                       # capped
+
+
+def test_straight_centre_only_on_slow_straights_with_trusted_lines():
+  from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path import big_model_centering as b
+  m = mv(1.85, 1.45)
+  for v in (20 * KPH, 85 * KPH, 110 * KPH):
+    assert settle(b.StraightCentre(DT), 0.0, v, m) == 0.0
+  v = 45 * KPH
+  k = 0.7 / v ** 2                                                            # in a curve: the pull-out's business
+  assert settle(b.StraightCentre(DT), k, v, m) == k
+  assert settle(b.StraightCentre(DT), 0.0, v, m, allowed=False) == 0.0
+  assert settle(b.StraightCentre(DT), 0.0, v, mv(1.85, 1.45, p_right=0.5)) == 0.0
+  assert settle(b.StraightCentre(DT), 0.0, v, mv(2.6, 2.2)) == 0.0            # not a lane
+  assert settle(b.StraightCentre(DT), 0.0, v, None) == 0.0
+  half = settle(b.StraightCentre(DT), 0.0, 75 * KPH, m)                       # fading out towards 80 km/h
+  assert half * (75 * KPH) ** 2 == pytest.approx(-0.5 * b.STRAIGHT_GAIN * 0.15)
+
+
+def test_straight_centre_moves_without_a_step():
+  from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path import big_model_centering as b
+  p, v, m = b.StraightCentre(DT), 45 * KPH, mv(2.3, 1.2)
+  prev, seen = 0.0, []
+  for i in range(int(6 / DT)):
+    out = p.update(0.0, v, m if i < 300 else None, i < 300) * v ** 2          # the lines are lost after 3 s
+    assert abs(out - prev) <= b.STRAIGHT_JERK * DT + 1e-9
+    prev = out
+    seen.append(out)
+  assert seen[int(b.HOLD_T / DT) - 2] == 0.0 and min(seen) == pytest.approx(-b.STRAIGHT_CAP) and seen[-1] == 0.0

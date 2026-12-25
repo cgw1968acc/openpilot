@@ -130,3 +130,66 @@ class InsidePullOut:
       return desired_curvature
     take = min(self.corr, abs(a))  # never past straight ahead
     return desired_curvature * (1. - take / abs(a))
+
+
+# Owner 2026-12-25, Lebowski (1.77 GB big model): "at town and trunk-road speeds it sits a little to the right" (asked
+# after the numbers, confirmed by feel, simulation shown, then "yes"). Routes 00000084-91, big model, straights
+# (|lat accel| < 0.3), both lines seen, hands off, 19.5 min at 30-70 km/h over 10 routes: the car is right of the lane
+# centre by +0.15 m at 30-40 km/h, +0.19 at 40-50, +0.13 at 50-60, +0.11 at 60-70, +0.05 at 70-90, +0.01 above 90;
+# the same in every route (+0.12 .. +0.20), lane width and road-edge distance. Not the controller (measured minus
+# desired lateral accel +0.002 m/s^2), not this file (it adds 0 on straights), not the camera (Impala sits 0.07 m LEFT
+# on the same car). The model's own plan keeps the offset: 3 s ahead it is still 0.73 x the present one.
+# StraightCentre: on a straight, a small lateral acceleration towards the lane centre in proportion to the offset
+# beyond a deadband. Replay on those traces with the model pulling back by 0.06 / 0.15 / 0.35 m/s^2 per metre:
+#   30-50 km/h +0.18 -> +0.08 .. +0.13 m, 50-70 km/h +0.13 -> +0.05 .. +0.08, 70-90 and 90+ unchanged;
+#   time more than 0.30 m right at 30-50 km/h 26.7 % -> 13.5 %, left 4.8 % -> 4.0 %; median correction 0.006 m/s^2.
+# 0.5 per metre / 0.15 gave +0.05 .. +0.11; 0.8 / 0.20 began to swing (large offsets on both sides up) - not used.
+# Same trust conditions as the pull-out, both lines required; fades out in a curve, where the pull-out works.
+STRAIGHT_GAIN = 0.3                # m/s^2 per metre beyond the deadband
+STRAIGHT_DEADBAND = 0.05           # m
+STRAIGHT_CAP = 0.10                # m/s^2 (about 1.3 deg of steering wheel at 45 km/h)
+STRAIGHT_A_BP = [0.3, 0.6]         # m/s^2 requested: all of it on a straight, none in a curve
+STRAIGHT_A_V = [1.0, 0.0]
+STRAIGHT_V_BP = [25. * CV.KPH_TO_MS, 30. * CV.KPH_TO_MS, 70. * CV.KPH_TO_MS, 80. * CV.KPH_TO_MS]
+STRAIGHT_V_V = [0.0, 1.0, 1.0, 0.0]
+STRAIGHT_TAU = 0.6                 # s, filter on the measured offset
+STRAIGHT_JERK = 0.3                # m/s^3
+
+
+class StraightCentre:
+  def __init__(self, dt: float):
+    self.dt = dt
+    self.ok_t = 0.0
+    self.offset = None  # m, filtered, positive = car right of the lane centre
+    self.corr = 0.0     # m/s^2 added, positive = to the right
+
+  def measure(self, model_v2) -> float | None:
+    """the car's offset from the lane centre (positive = right), or None when the lines cannot be trusted"""
+    if model_v2 is None or len(model_v2.laneLines) < 4 or len(model_v2.laneLineProbs) < 4:
+      return None
+    left, right = model_v2.laneLines[1], model_v2.laneLines[2]
+    if len(left.y) == 0 or len(right.y) == 0 or min(model_v2.laneLineProbs[1], model_v2.laneLineProbs[2]) < MIN_PROB:
+      return None
+    d_left, d_right = -left.y[0], right.y[0]
+    if not WIDTH_RANGE[0] < d_left + d_right < WIDTH_RANGE[1]:
+      return None
+    return (d_left - d_right) / 2.
+
+  def update(self, desired_curvature: float, v_ego: float, model_v2, allowed: bool) -> float:
+    """the desired curvature with the straight-line centring added"""
+    meas = self.measure(model_v2) if allowed else None
+    self.ok_t = self.ok_t + self.dt if meas is not None else 0.0
+    tgt = 0.0
+    if meas is None:
+      self.offset = None
+    else:
+      self.offset = meas if self.offset is None else self.offset + (meas - self.offset) * self.dt / STRAIGHT_TAU
+      if self.ok_t >= HOLD_T:
+        scale = float(np.interp(abs(desired_curvature) * v_ego ** 2, STRAIGHT_A_BP, STRAIGHT_A_V) *
+                      np.interp(v_ego, STRAIGHT_V_BP, STRAIGHT_V_V))
+        beyond = self.offset - float(np.clip(self.offset, -STRAIGHT_DEADBAND, STRAIGHT_DEADBAND))
+        tgt = -scale * float(np.clip(STRAIGHT_GAIN * beyond, -STRAIGHT_CAP, STRAIGHT_CAP))
+    self.corr += float(np.clip(tgt - self.corr, -STRAIGHT_JERK * self.dt, STRAIGHT_JERK * self.dt))
+    if self.corr == 0. or v_ego < 1.:
+      return desired_curvature
+    return desired_curvature + self.corr / v_ego ** 2
