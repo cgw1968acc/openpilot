@@ -3,12 +3,15 @@
 # Design, specifications, road testing and tuning by cgw1968acc.
 # Consultant: rav4kumar (Kumar).
 # Part of a sunnypilot-based project, distributed under the sunnypilot license (see LICENSE.md and NOTICE).
+from itertools import pairwise
+
 import pytest
 
 from openpilot.common.realtime import DT_CTRL
 from openpilot.sunnypilot.selfdrive.controls.lib import stop_end
 from openpilot.sunnypilot.selfdrive.controls.lib.stop_end import StopEndHold, V_START, HOLD_AFTER_STANDSTILL, HOLD_RATE, \
-  A_END, REL_LEAD_T, REL_T, REL1_LEAD_T, REL1_FRAC, REL1_T
+  A_END, REL_LEAD_T, REL_T, REL1_LEAD_T, REL1_FRAC, REL1_T, GlideIn, GLIDE_ARM_T, GLIDE_RATE_EASE, GLIDE_RATE_FIRM, \
+  GLIDE_V_END, GLIDE_ROLL_A
 
 KPH = 1 / 3.6
 
@@ -349,3 +352,99 @@ def test_trim_is_frozen_below_5_kph_and_reset_when_the_stop_is_over():
   assert trim_run(t, -0.8, 4.0, 3.0) == pytest.approx(-0.8 + (eased + 1.0))
   assert trim_run(t, 0.3, 4.0, 3.0) == 0.3 and t.e == 0.0        # the lead moved off
   assert trim_run(t, -1.0, 4.0, 12.0, n=50) == -1.0              # a new stop below 5 kph starts untrimmed
+
+
+# ---- GlideIn: a stop that would end far back rolls on to the stop position ----
+def glide_arm(g, accel=-1.1, v=6.7 * KPH, gap=9.9):
+  out = None
+  for _ in range(int(GLIDE_ARM_T / DT_CTRL) + 2):
+    out = g.update(accel, v, gap, 0.0)
+  return out
+
+
+def test_glide_does_not_apply_to_a_stop_that_ends_near_the_position():
+  g = GlideIn()
+  for _ in range(200):
+    assert g.update(-0.9, 10 * KPH, 8.0, 0.0) is None      # v^2/2/0.81 = 4.8 m -> ends at 3.2 m
+    assert g.update(-1.1, 6.7 * KPH, None, 0.0) is None    # no lead
+    assert g.update(-1.1, 14 * KPH, 30.0, 0.0) is None     # above 12 kph
+    assert g.update(-1.1, 4.5 * KPH, 9.9, 0.0) is None     # already below 5 kph: the hold has it
+    assert g.update(-0.05, 6.7 * KPH, 9.9, 0.0) is None    # not braking
+  assert not g.armed
+
+
+def test_glide_takes_a_far_stop_after_a_moment_and_eases_at_its_rate():
+  g = GlideIn()
+  assert g.update(-1.1, 6.7 * KPH, 9.9, 0.0) is None       # not on the first cycle
+  out = glide_arm(g)
+  assert g.armed and out is not None and -1.1 <= out < -1.0
+  prev = out
+  for _ in range(100):
+    out = g.update(-1.1, 6.7 * KPH, 9.9, 0.0)
+    assert 0.0 <= out - prev <= GLIDE_RATE_EASE * DT_CTRL + 1e-9
+    prev = out
+  assert out == pytest.approx(-1.1 + 1.0 * GLIDE_RATE_EASE, abs=0.03)
+  for _ in range(300):
+    out = g.update(-1.1, 6.7 * KPH, 9.9, 0.0)
+  v = 6.7 * KPH
+  assert out == pytest.approx(-v ** 2 / (2 * (9.9 - 3.5 - 0.3 * v)) / 0.9, abs=0.01)   # what stands the car at 3.5 m
+
+
+def test_glide_is_never_firmer_than_the_given_command_and_goes_back_when_more_is_needed():
+  g = GlideIn()
+  glide_arm(g)
+  for _ in range(200):
+    g.update(-1.1, 6.7 * KPH, 9.9, 0.0)
+  light = g.update(-1.1, 6.7 * KPH, 9.9, 0.0)
+  assert g.update(-0.15, 6.7 * KPH, 9.9, 0.0) == pytest.approx(-0.15)     # the planner eases further: followed at once
+  g.out = light
+  # the gap closes: the given command is needed again -> back to it at the firm rate, then out of the way
+  outs = [g.update(-1.1, 6.7 * KPH, 4.6, 0.0) for _ in range(200)]
+  assert not g.armed
+  vals = [o for o in outs if o is not None]
+  assert all(0.0 < a - b <= GLIDE_RATE_FIRM * DT_CTRL + 1e-9 for a, b in pairwise(vals))
+  assert min(vals) > -1.1 and outs[-1] is None
+
+
+def test_glide_keeps_rolling_when_far_and_ends_on_the_end_value():
+  g = GlideIn()
+  glide_arm(g, accel=-0.6, v=5.5 * KPH, gap=9.0)
+  for _ in range(400):
+    out = g.update(-0.6, 3.0 * KPH, 7.0, 0.0)              # walking pace, 3.5 m to go
+  assert 0.0 < out <= GLIDE_ROLL_A
+  for _ in range(300):
+    out = g.update(-0.6, 3.0 * KPH, 4.5, 0.0)              # near now: braking again
+  assert out < -0.05
+  prev = out
+  for _ in range(100):
+    out = g.update(-0.6, GLIDE_V_END - 0.05, 3.7, 0.0)
+    assert prev - out <= GLIDE_RATE_FIRM * DT_CTRL + 1e-9
+    prev = out
+  assert out == pytest.approx(min(A_END, out))
+  assert out <= A_END + 1e-9
+
+
+def test_glide_ends_when_the_lead_is_gone_or_the_planner_drives_on():
+  g = GlideIn()
+  glide_arm(g)
+  for _ in range(200):
+    g.update(-1.1, 6.7 * KPH, 9.9, 0.0)
+  assert g.update(0.3, 6.7 * KPH, 9.9, 0.0) is None        # the planner accelerates: its command, at once
+  g.reset()
+  glide_arm(g)
+  for _ in range(200):
+    g.update(-1.1, 6.7 * KPH, 9.9, 0.0)
+  out = g.update(-1.1, 6.7 * KPH, None, 0.0)               # lead dropped: back to the given command at the firm rate
+  assert out is not None and not g.armed
+  nxt = g.update(-1.1, 6.7 * KPH, None, 0.0)
+  assert 0.0 < out - nxt <= GLIDE_RATE_FIRM * DT_CTRL + 1e-9
+
+
+def test_glide_counts_what_a_rolling_lead_still_travels():
+  g = GlideIn()
+  for _ in range(100):
+    assert g.update(-0.9, 10 * KPH, 8.0, 0.0) is None
+  out = None
+  for _ in range(100):
+    out = g.update(-0.9, 10 * KPH, 8.0, 2.0)               # the lead rolls on 1.33 m: the stop would end 4.5 m back
+  assert out is not None and g.armed

@@ -42,3 +42,33 @@ def model_accel_candidate(a_model: float, a_others: float, curve_offset: float, 
   w = max(float(np.interp(a_model, MODEL_BP, [1.0, 0.0])), float(np.interp(curve_offset, CURVE_BP, [1.0, 0.0])),
           float(np.interp(v_ego, V_BP, [1.0, 0.0])))
   return a_model + (1.0 - w) * (a_others - a_model)
+
+
+# ---- behind a lead at low speed the model does not brake much more than the distance asks for (owner 2026-12-25) ----
+# Owner: stops that end 5 m and more behind the lead - "think of an effective fix" -> figures -> "do it".
+# 20 engaged stops (routes 00000079 .. 89) taken apart: in the far ones the model was the lowest candidate below 15 kph
+# and asked -1.1 .. -1.35 m/s^2 where -0.5 .. -0.7 stands the car 3.6 m behind the lead (below 20 kph the model has its
+# full say, see above); the lead MPC alone ended those stops at 3.2 - 3.6 m.
+# With a lead inside LEAD_GAP_MAX that is not pulling away, below LEAD_V_BP[0] (fading out to LEAD_V_BP[1]) the model's
+# candidate is not lower than LEAD_MARGIN below the firmer of
+#   the lowest other candidate (lead MPC, cruise)   and
+#   the deceleration that stands the car LEAD_GAP behind the lead (what the lead still travels counted).
+# A model that asks for LEAD_URGENT_BP[1] or more keeps more and more of its say, all of it from LEAD_URGENT_BP[0]:
+# it may be braking for something the radar does not see.
+LEAD_V_BP = [20. / 3.6, 25. / 3.6]  # m/s
+LEAD_GAP_MAX = 30.0                 # m
+LEAD_GAP = 3.5                      # m
+LEAD_MARGIN = 0.10                  # m/s^2
+LEAD_A = 1.5                        # m/s^2 the lead is taken to brake with from its present speed
+LEAD_PULL_AWAY = 0.5                # m/s faster than this car = not a lead to stop behind
+LEAD_URGENT_BP = [-2.0, -1.5]       # m/s^2
+
+
+def lead_stop_limit(a_cand: float, a_others: float, v_ego: float, lead_gap: float | None, v_lead: float = 0.0) -> float:
+  """a_cand = the model's candidate, a_others = the lowest of the other candidates, lead_gap = None without a lead"""
+  if lead_gap is None or lead_gap > LEAD_GAP_MAX or a_cand >= a_others or v_lead > v_ego + LEAD_PULL_AWAY:
+    return a_cand
+  room = lead_gap + max(v_lead, 0.0) ** 2 / (2.0 * LEAD_A) - LEAD_GAP
+  floor = min(a_others, -v_ego ** 2 / (2.0 * max(room, 0.3))) - LEAD_MARGIN
+  w = float(np.interp(v_ego, LEAD_V_BP, [1.0, 0.0])) * float(np.interp(a_cand, LEAD_URGENT_BP, [0.0, 1.0]))
+  return a_cand + w * (max(a_cand, floor) - a_cand)

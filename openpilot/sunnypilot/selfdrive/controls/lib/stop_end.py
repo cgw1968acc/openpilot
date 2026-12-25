@@ -431,3 +431,82 @@ class EndGapTrim:
     if self.e > 0.0:
       return min(accel + self.e, max(accel, TRIM_FLOOR))
     return accel + self.e
+
+
+# ---- rolling on to the stop position instead of stopping far back (owner 2026-12-25) ----
+# Owner, told that the stops which end 5 m and more behind the lead cannot be mended by the trim above: "why can the
+# brake not be let go while the lead is still creeping, so that this car creeps too, and then brake at 3.5 m?" ->
+# simulation -> "do it".
+#
+# What made those stops far (20 engaged stops, routes 00000079 .. 89): the command at 5 kph was two to four times what
+# the remaining distance asked for (route 80: 6.7 kph, lead standing 9.9 m ahead, -0.27 needed, -1.1 given), the trim
+# above may take off 0.15 at most, and from 5 kph StopEndHold keeps whatever it is given until the car stands.
+#
+# GlideIn takes the command when, between GLIDE_V_ON and V_START, the stop as commanded would end more than GLIDE_ARM
+# beyond GLIDE_GAP for GLIDE_ARM_T. From then on, until the car stands:
+#   room = gap + what the lead still travels - GLIDE_GAP - the brake's answer time x speed
+#   the command moves to the one that stands the car there (v^2 / 2 room, / TRIM_PLANT), GLIDE_RATE_EASE lighter or
+#   GLIDE_RATE_FIRM firmer per second, and is never firmer than the command it was given;
+#   below GLIDE_V_ROLL with more than GLIDE_ROLL_ROOM to go it may come off the brake altogether (up to GLIDE_ROLL_A)
+#   so that the car keeps rolling at walking pace; below GLIDE_V_END the command goes to A_END and stays;
+#   when the given command has to be firmer than GLIDE_BACK more than that, or the lead is gone, or the planner wants
+#   to drive on, it goes back to the given command at GLIDE_RATE_FIRM.
+# The 5 kph hold is not used on such a stop: the caller resets StopEndHold and hands it the last value at standstill,
+# as for CreepStop. A stop that is projected to end within GLIDE_ARM of GLIDE_GAP never gets here.
+# Host closed loop (long1224/sim/ex28.py, real code), 20 stops, model limit of model_accel.py included - see the
+# commit message for the figures.
+GLIDE_V_ON = 12.0 / 3.6      # m/s: decided from here down
+GLIDE_V_OFF = 15.0 / 3.6     # m/s: faster again = over
+GLIDE_GAP = 3.5              # m: where the car is to stand
+GLIDE_ARM = 0.7              # m beyond that the commanded stop has to end
+GLIDE_ARM_T = 0.2            # s
+GLIDE_ANSWER_T = 0.3         # s: the brake's answer time
+GLIDE_RATE_EASE = 0.5        # m/s^3
+GLIDE_RATE_FIRM = 1.0        # m/s^3
+GLIDE_BACK = 0.05            # m/s^2
+GLIDE_V_ROLL = 3.5 / 3.6     # m/s
+GLIDE_ROLL_ROOM = 2.0        # m
+GLIDE_ROLL_A = 0.10          # m/s^2
+GLIDE_ROLL_K = 0.6           # 1/s
+GLIDE_V_END = 2.0 / 3.6      # m/s
+
+
+class GlideIn:
+  def __init__(self):
+    self.armed = False
+    self.out = None   # the command while it decides or hands back
+    self.arm_t = 0.0
+
+  def reset(self) -> None:
+    self.armed, self.out, self.arm_t = False, None, 0.0
+
+  def update(self, accel: float, v_ego: float, lead_gap: float | None, v_lead: float = 0.0) -> float | None:
+    """the command, or None when it does not apply (then the ordinary stop end decides)"""
+    travel = max(v_lead, 0.0) ** 2 / (2.0 * TRIM_LEAD_A)
+    if self.armed and (lead_gap is None or v_ego > GLIDE_V_OFF or accel > 0.0):
+      self.armed = False
+    if not self.armed:
+      if self.out is not None:  # handing back
+        self.out -= GLIDE_RATE_FIRM * DT_CTRL
+        if self.out > accel:
+          return self.out
+        self.out = None
+      self.arm_t = 0.0 if lead_gap is None or not V_START < v_ego <= GLIDE_V_ON or accel >= TRIM_A_NONE or \
+        lead_gap + travel - GLIDE_GAP - v_ego ** 2 / (2.0 * max(-accel * TRIM_PLANT, 0.2)) <= GLIDE_ARM else self.arm_t + DT_CTRL
+      if self.arm_t < GLIDE_ARM_T:
+        return None
+      self.armed, self.out, self.arm_t = True, accel, 0.0
+    room = lead_gap + travel - GLIDE_GAP - v_ego * GLIDE_ANSWER_T
+    if v_ego < GLIDE_V_END:
+      self.out = max(min(self.out, A_END), self.out - GLIDE_RATE_FIRM * DT_CTRL)  # the last moment: on to A_END, then kept
+      return self.out
+    need = -v_ego ** 2 / (2.0 * max(room, 0.3)) / TRIM_PLANT
+    if v_ego < GLIDE_V_ROLL and room > GLIDE_ROLL_ROOM:
+      need = min(GLIDE_ROLL_A, GLIDE_ROLL_K * (GLIDE_V_ROLL - v_ego))  # far yet: keep rolling at walking pace
+    if need < accel - GLIDE_BACK:  # the given command has to be firmer: back to it
+      self.armed = False
+      self.out = max(accel, self.out - GLIDE_RATE_FIRM * DT_CTRL)
+      return self.out
+    self.out += float(np.clip(max(accel, need) - self.out, -GLIDE_RATE_FIRM * DT_CTRL, GLIDE_RATE_EASE * DT_CTRL))
+    self.out = max(self.out, accel)  # never firmer than what was given
+    return self.out
