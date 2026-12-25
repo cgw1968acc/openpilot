@@ -248,22 +248,29 @@ def test_a_soft_stop_that_does_not_stop_the_car_is_given_up():
   assert c.update(-1.2, 2 * KPH, False, False, True, stop_end.CREEP_HARD_GAP, a_ego=-0.4) is None  # the lead is too close
 
 
-def test_a_little_more_brake_at_medium_speed_and_none_below_15_kph():
+def test_a_little_more_brake_at_medium_speed_and_a_little_less_from_12_kph_down():
   m = stop_end.mid_brake_add
   for v in (20.0, 25.0, 30.0, 40.0):
-    assert m(-1.2, v * KPH) == pytest.approx(-1.25) and m(-0.4, v * KPH) == pytest.approx(-0.45)
-  assert m(-1.2, 45.0 * KPH) == pytest.approx(-1.225)             # fading in from 50 kph
-  assert m(-1.2, 17.5 * KPH) == pytest.approx(-1.225)             # and out toward 15 kph
-  for v in (0.5, 3.0, 4.9, 5.0, 8.0, 12.0, 15.0, 50.0, 80.0):
-    assert m(-1.2, v * KPH) == -1.2 and m(-0.3, v * KPH) == -0.3  # nothing from 15 kph down (owner 2026-12-24), nor fast
+    assert m(-1.2, v * KPH) == pytest.approx(-1.28) and m(-0.4, v * KPH) == pytest.approx(-0.48)
+  assert m(-1.2, 45.0 * KPH) == pytest.approx(-1.24)              # fading in from 50 kph
+  assert m(-1.2, 16.0 * KPH) == pytest.approx(-1.225)             # one line from +0.08 at 20 kph ...
+  for v in (0.0, 0.5, 3.0, 4.9, 5.0, 8.0, 12.0):
+    assert m(-1.2, v * KPH) == pytest.approx(-1.17)               # ... to 0.03 less from 12 kph down (owner 2026-12-25)
+    assert m(-0.25, v * KPH) == pytest.approx(-0.235)             # a light brake: half of it
+  for v in (50.0, 80.0):
+    assert m(-1.2, v * KPH) == -1.2                               # nothing fast
   for a in (0.5, 0.0, -0.05, -0.10):
-    assert m(a, 30 * KPH) == a                                    # coasting / accelerating: untouched
-  assert m(-0.25, 30 * KPH) == pytest.approx(-0.275)              # a light brake gets half
+    for v in (3.0, 10.0, 30.0):
+      assert m(a, v * KPH) == a                                   # coasting / accelerating: untouched
+  assert m(-0.25, 30 * KPH) == pytest.approx(-0.29)               # a light brake gets half
   for a in (-0.2, -0.6, -1.2, -2.5):
     for v in range(0, 130):
-      assert m(a, v * KPH) <= a                                   # never lighter than what it was given
-  xs = [m(-1.0, v * KPH) for v in [x / 10 for x in range(600, 49, -1)]]
+      assert a - 0.08 - 1e-9 <= m(a, v * KPH) <= a + 0.03 + 1e-9  # never more than these two small amounts
+      assert m(a, v * KPH) < -0.10                                # and a brake stays a brake
+  xs = [m(-1.0, v * KPH) for v in [x / 10 for x in range(600, -1, -1)]]
   assert max(abs(a - b) for a, b in zip(xs, xs[1:], strict=False)) < 0.004   # no step on the way down
+  low = [m(-1.0, v * KPH) for v in [x / 10 for x in range(200, -1, -1)]]
+  assert all(b >= a - 1e-12 for a, b in zip(low, low[1:], strict=False))     # below 20 kph it only ever eases: nothing comes back
 
 
 def test_a_stop_already_inside_the_last_moments_goes_straight_to_the_end_value():

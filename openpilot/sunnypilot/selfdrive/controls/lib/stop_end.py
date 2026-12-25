@@ -346,16 +346,27 @@ class CreepStop:
 # (owner's rule: no layer brakes less than the planner). As before it scales with the size of the brake itself
 # (nothing on a command lighter than MID_A_NONE, all of it from MID_A_FULL), so coasting or a touch of brake in
 # traffic does not become a brake. The soft stop after a gas creep (CreepStop) is not touched.
-MID_ADD = 0.05               # m/s^2
-MID_V_BP = [15.0 / 3.6, 20.0 / 3.6, 40.0 / 3.6, 50.0 / 3.6]   # m/s
-MID_V_W = [0.0, 1.0, 1.0, 0.0]
+# Owner 2026-12-25, after driving c9151e11 ("the jolt at the stop end is much better"): "the 40-20 kph braking can
+# take about 0.05 more" - then "a smaller step, 0.03?" - "and from about 15 to 5 kph, before the final stop, the force
+# can come down by the smallest amount: I still feel it a little heavy there. I do not know whether the change-over
+# belongs at 20 or 15 kph, it just has to be smooth." So:
+#   40 - 20 kph   MID_ADD 0.05 -> 0.08
+#   20 -> 12 kph  one straight line from +0.08 to -LOW_EASE (0.11 in all, about 0.05 m/s^3 in an ordinary stop)
+#   below 12 kph  LOW_EASE 0.03 LESS than the planner asks. This is the one place where a brake is made lighter than
+#                 the planner's, by the owner's explicit decision of that day (his rule is otherwise that no layer
+#                 brakes less than the planner). It is not taken back at any speed - that would be a force rising
+#                 before the stop - so the command StopEndHold holds from 5 kph is 0.03 lighter too.
+# Both scale with the size of the brake as before (nothing on a command lighter than MID_A_NONE).
+MID_ADD = 0.08               # m/s^2 more between 20 and 40 kph
+LOW_EASE = 0.03              # m/s^2 less from 12 kph down
+MID_V_BP = [12.0 / 3.6, 20.0 / 3.6, 40.0 / 3.6, 50.0 / 3.6]   # m/s
+MID_V_D = [-LOW_EASE, MID_ADD, MID_ADD, 0.0]                  # m/s^2 of brake added (negative = taken off)
 MID_A_NONE = -0.10           # m/s^2
 MID_A_FULL = -0.40           # m/s^2
 
 
 def mid_brake_add(accel: float, v_ego: float) -> float:
-  if accel >= MID_A_NONE or v_ego <= MID_V_BP[0] or v_ego >= MID_V_BP[-1]:
+  if accel >= MID_A_NONE or v_ego >= MID_V_BP[-1]:
     return accel
-  w_v = float(np.interp(v_ego, MID_V_BP, MID_V_W))
   w_a = min(1.0, (MID_A_NONE - accel) / (MID_A_NONE - MID_A_FULL))
-  return accel - MID_ADD * w_v * w_a
+  return accel - float(np.interp(v_ego, MID_V_BP, MID_V_D)) * w_a
