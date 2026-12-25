@@ -82,3 +82,17 @@ def test_lead_limit_is_never_below_the_model_never_above_the_margin_and_fades():
   mid = lead_stop_limit(-1.1, -0.4, 22.5 * KPH, 28.0, 0.0)                  # the distance needs -0.80 -> floor -0.90
   assert mid == pytest.approx(-1.0, abs=0.01)                                      # half way between 20 and 25 kph
   assert -2.0 < lead_stop_limit(-1.75, -0.4, v, 9.0, 0.0) < -0.5 - 0.5      # half way through the urgency fade
+
+
+def test_planner_hook_reads_the_real_radar_lead_message():
+  """the hook is handed radarState.leadOne: a wrong field name there stops plannerd on the car"""
+  from openpilot.cereal import log
+  from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
+  lead = log.RadarState.new_message().leadOne
+  lead.present, lead.dRel, lead.vLead = True, 9.9, 0.0
+  cands = [(-0.4, "mpc", False), (0.5, "cruise", False), (-1.1, "e2e", False)]
+  out = LongitudinalPlannerSP.model_accel_candidate_sp(cands, "e2e", 0.0, 6.7 * KPH, lead)
+  assert out[2][0] == pytest.approx(-0.4 - LEAD_MARGIN) and out[:2] == cands[:2]
+  lead.present = False
+  assert LongitudinalPlannerSP.model_accel_candidate_sp(cands, "e2e", 0.0, 6.7 * KPH, lead) == cands
+  assert LongitudinalPlannerSP.model_accel_candidate_sp(cands, "e2e", 0.0, 6.7 * KPH) == cands

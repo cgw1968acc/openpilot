@@ -70,7 +70,7 @@ class LongitudinalPlannerSP:
     """the model's entry in the 'lowest wins' list: it counts when it asks to slow down, not when it only declines to
     speed up, and behind a lead at low speed it does not brake much more than the distance asks for (model_accel.py)"""
     others = min(c[0] for c in candidates if c[1] != e2e_source)
-    gap, v_lead = (lead.dRel, lead.vLead) if lead is not None and lead.status else (None, 0.0)
+    gap, v_lead = (lead.dRel, lead.vLead) if lead is not None and lead.present else (None, 0.0)
 
     def model(c):
       return lead_stop_limit(model_accel_candidate(c[0], others, curve_offset, c[2], v_ego), others, v_ego, gap, v_lead)

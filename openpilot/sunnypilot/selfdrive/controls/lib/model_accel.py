@@ -49,7 +49,7 @@ def model_accel_candidate(a_model: float, a_others: float, curve_offset: float, 
 # 20 engaged stops (routes 00000079 .. 89) taken apart: in the far ones the model was the lowest candidate below 15 kph
 # and asked -1.1 .. -1.35 m/s^2 where -0.5 .. -0.7 stands the car 3.6 m behind the lead (below 20 kph the model has its
 # full say, see above); the lead MPC alone ended those stops at 3.2 - 3.6 m.
-# With a lead inside LEAD_GAP_MAX that is not pulling away, below LEAD_V_BP[0] (fading out to LEAD_V_BP[1]) the model's
+# With a lead (radarState.leadOne.present) inside LEAD_GAP_MAX that is not pulling away, below LEAD_V_BP[0] (fading out to LEAD_V_BP[1]) the model's
 # candidate is not lower than LEAD_MARGIN below the firmer of
 #   the lowest other candidate (lead MPC, cruise)   and
 #   the deceleration that stands the car LEAD_GAP behind the lead (what the lead still travels counted).
