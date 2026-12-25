@@ -284,3 +284,68 @@ def test_the_first_part_never_goes_past_the_end_value_and_is_reset_with_the_hold
   o = [run(h, -0.45, 1.0 * KPH, a_ego=-0.3) for _ in range(60)]   # 0.93 s from standing: the first part only
   assert -0.45 < o[0] < -0.449 and o[-1] == pytest.approx(-0.45 + REL1_FRAC * (A_END + 0.45)) and o[-1] < A_END
   assert run(h, 0.3, 1.0 * KPH) == 0.3 and h.rel1 is None        # the lead moved off
+
+
+# ---- the 15-5 kph force trimmed to the stop distance ----
+def trim_run(t, accel, v_kph, gap, v_lead=0.0, n=1):
+  out = None
+  for _ in range(n):
+    out = t.update(accel, v_kph * KPH, gap, v_lead)
+  return out
+
+
+def test_trim_does_nothing_above_15_kph_without_a_lead_or_on_a_light_command():
+  t = stop_end.EndGapTrim()
+  for v in (15.0, 20.0, 40.0, 100.0):
+    assert trim_run(t, -1.0, v, 30.0, n=50) == -1.0             # far too much room, but not below 15 kph
+  assert trim_run(t, -1.0, 10.0, None, n=50) == -1.0            # no lead
+  for a in (0.4, 0.0, -0.05, -0.10):
+    assert trim_run(t, a, 10.0, 30.0, n=50) == a                # coasting / accelerating
+
+
+def test_trim_eases_a_stop_that_would_end_far_slowly_and_within_its_limit():
+  t = stop_end.EndGapTrim()
+  o = [trim_run(t, -1.0, 10.0, 12.0) for _ in range(200)]        # -1.0 from 10 kph needs 4.3 m; 8.3 m of room
+  assert o[0] == pytest.approx(-1.0 + stop_end.TRIM_RATE * DT_CTRL)
+  assert max(b - a for a, b in zip(o, o[1:])) <= stop_end.TRIM_RATE * DT_CTRL + 1e-9
+  assert o[-1] == pytest.approx(-1.0 + stop_end.TRIM_EASE)       # all of it at 10 kph, no more
+  t = stop_end.EndGapTrim()
+  assert trim_run(t, -1.0, 13.0, 30.0, n=300) == pytest.approx(-1.0 + 0.5 * stop_end.TRIM_EASE)   # half at 13 kph
+  t = stop_end.EndGapTrim()
+  assert trim_run(t, -0.65, 10.0, 30.0, n=300) == pytest.approx(stop_end.TRIM_FLOOR)   # never lighter than the floor
+  t = stop_end.EndGapTrim()
+  assert trim_run(t, -0.5, 10.0, 30.0, n=300) == -0.5            # a command already lighter than the floor: not eased
+
+
+def test_trim_adds_a_little_when_the_stop_would_end_close_and_never_more():
+  t = stop_end.EndGapTrim()
+  o = [trim_run(t, -0.8, 10.0, 6.5) for _ in range(200)]         # needs 5.4 m at 0.9 x -0.8, has 2.8 m of room
+  assert min(a - b for a, b in zip(o, o[1:])) >= -1e-9 and max(a - b for a, b in zip(o, o[1:])) <= stop_end.TRIM_RATE * DT_CTRL + 1e-9
+  assert o[-1] == pytest.approx(-0.8 - stop_end.TRIM_ADD)
+
+
+def test_trim_leaves_a_stop_that_already_ends_at_the_aim_alone():
+  t = stop_end.EndGapTrim()
+  v, a = 10.0 * KPH, -1.0
+  gap = stop_end.TRIM_GAP + v * v / (2 * 0.9)                    # exactly at the aim
+  assert trim_run(t, a, 10.0, gap, n=100) == a
+  assert trim_run(t, a, 10.0, gap + 0.2, n=100) == a and trim_run(t, a, 10.0, gap - 0.2, n=100) == a   # inside the dead band
+
+
+def test_trim_counts_what_a_moving_lead_still_travels():
+  t = stop_end.EndGapTrim()
+  v = 10.0 * KPH
+  gap = stop_end.TRIM_GAP + v * v / (2 * 0.9) - 1.0              # 1 m short behind a standing lead: add
+  assert trim_run(t, -1.0, 10.0, gap, 0.0, n=100) < -1.0
+  t = stop_end.EndGapTrim()
+  assert trim_run(t, -1.0, 10.0, gap, 1.75, n=100) == -1.0       # the lead still rolls 1.0 m: the aim is met
+
+
+def test_trim_is_frozen_below_5_kph_and_reset_when_the_stop_is_over():
+  t = stop_end.EndGapTrim()
+  eased = trim_run(t, -1.0, 8.0, 12.0, n=300)
+  assert eased > -1.0
+  assert trim_run(t, -1.0, 4.0, 3.0, n=100) == eased             # below 5 kph nothing changes any more, whatever the gap
+  assert trim_run(t, -0.8, 4.0, 3.0) == pytest.approx(-0.8 + (eased + 1.0))
+  assert trim_run(t, 0.3, 4.0, 3.0) == 0.3 and t.e == 0.0        # the lead moved off
+  assert trim_run(t, -1.0, 4.0, 12.0, n=50) == -1.0              # a new stop below 5 kph starts untrimmed

@@ -370,3 +370,64 @@ def mid_brake_add(accel: float, v_ego: float) -> float:
     return accel
   w_a = min(1.0, (MID_A_NONE - accel) / (MID_A_NONE - MID_A_FULL))
   return accel - float(np.interp(v_ego, MID_V_BP, MID_V_D)) * w_a
+
+
+# ---- the end of a stop trimmed to the distance (owner 2026-12-25) ----
+# Owner: "when the end is eased the car should stop closer - then let the system set the 15-5 kph force itself so that
+# it ends at the ideal position." Told that a trim which may only ease cannot correct a stop that would end too close,
+# because of his rule that nothing raises the brake before the stop: "that kind of fixed rule is only an attempt to
+# simplify; real driving does sometimes need the force raised. For such a trim the rule has to go - and if an
+# uncomfortable rise shows up, it must be possible to tune it away." Asked about braking later instead: "I would rather
+# not brake later: brake early, with the force under control, and end at just the right distance."
+#
+# Why here and not in the planner: on the 20 engaged stops of routes 00000079 .. 89 the gap at 10 kph decides the stop
+# (7.2 - 8.2 m there ends at 3.0 - 3.9 m, 8.5 - 10.6 m at 4.0 - 5.5 m) and the planner's command below 15 kph does not
+# follow the remaining distance (host closed loop: room given to it only becomes a farther stop).
+#
+# From TRIM_V_ON (15 kph, all of it from TRIM_V_FULL 11 kph) down to V_START, behind a lead:
+#   room    = gap + what the lead still travels (v_lead^2 / 2 TRIM_LEAD_A) - TRIM_GAP
+#   a_need  = the command that stands the car there (v^2 / 2 room, / TRIM_PLANT: the Cross gives 0.85 - 0.98 of the
+#             command at these speeds)
+#   the command moves towards a_need at TRIM_RATE, by at most TRIM_EASE lighter or TRIM_ADD firmer than it was given;
+#   nothing is done while the given command already ends within TRIM_DB of that point. An ease never goes lighter than
+#   TRIM_FLOOR. Below V_START the trim is frozen and StopEndHold holds the trimmed command.
+# The trim starts no earlier: started at 22 or 28 kph (lead still moving, the projected stop point is wrong) the same
+# simulation eased too soon and had to pull back, 0.55 - 0.68 of re-rise, and ended closer (2.5 - 2.8 m).
+# Host closed loop, 20 stops x brake delivery 100 / 93 / 107 %, against cbd01e77:
+#   stop gap, nominal   median 4.23 -> 3.65 m, closest 3.50 -> 3.11 m, farthest 6.80 -> 6.30 m
+#   weak brake          closest 1.91 -> 2.23 m        strong brake   farthest 9.74 -> 8.63 m
+#   within 3 - 4 m      25 % -> 42 % of the 60        command at 10 kph (median) -0.99 -> -0.88
+#   re-rise below 15 kph more than 0.05 above the baseline's: 11 of 60, at most +0.16
+# TRIM_GAP is where the estimate aims, not the stop gap: the stop end below 5 kph (hold, release) adds to it.
+TRIM_V_ON = 15.0 / 3.6       # m/s: nothing above
+TRIM_V_FULL = 11.0 / 3.6     # m/s: all of it from here down
+TRIM_GAP = 3.7               # m
+TRIM_EASE = 0.15             # m/s^2 lighter at most
+TRIM_ADD = 0.10              # m/s^2 firmer at most
+TRIM_RATE = 0.25             # m/s^3
+TRIM_DB = 0.25               # m: a stop that already ends this near the aim is left alone
+TRIM_FLOOR = -0.60           # m/s^2: an ease never goes lighter than this
+TRIM_LEAD_A = 1.5            # m/s^2 the lead is taken to brake with from its present speed
+TRIM_PLANT = 0.90            # share of the command the car really gives
+TRIM_A_NONE = -0.10          # m/s^2: a lighter command (coasting, a touch of brake) is not a stop
+
+
+class EndGapTrim:
+  def __init__(self):
+    self.e = 0.0  # m/s^2 on the command: positive = lighter
+
+  def update(self, accel: float, v_ego: float, lead_gap: float | None, v_lead: float = 0.0) -> float:
+    if accel >= TRIM_A_NONE or v_ego >= TRIM_V_ON:
+      self.e = 0.0
+      return accel
+    if lead_gap is not None and v_ego > V_START:
+      w = float(np.interp(v_ego, [TRIM_V_FULL, TRIM_V_ON], [1.0, 0.0]))
+      room = lead_gap + max(v_lead, 0.0) ** 2 / (2.0 * TRIM_LEAD_A) - TRIM_GAP
+      a_need = -v_ego ** 2 / (2.0 * max(room, 0.3)) / TRIM_PLANT
+      target = float(np.clip(a_need - accel, -TRIM_ADD * w, TRIM_EASE * w))
+      if abs(room - v_ego ** 2 / (2.0 * max(-accel * TRIM_PLANT, 0.2))) < TRIM_DB:
+        target = self.e if abs(self.e) >= 1e-3 else 0.0  # already ends near the aim: what was given stays
+      self.e += float(np.clip(target - self.e, -TRIM_RATE * DT_CTRL, TRIM_RATE * DT_CTRL))
+    if self.e > 0.0:
+      return min(accel + self.e, max(accel, TRIM_FLOOR))
+    return accel + self.e

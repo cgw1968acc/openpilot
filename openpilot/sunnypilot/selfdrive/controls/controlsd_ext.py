@@ -25,7 +25,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_v0 import Lat
 from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_split import LatControlTorqueSplit, SPLIT_ENABLED
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.sunnypilot.selfdrive.controls.lib.engage_gas_onset import EngageGasOnset
-from openpilot.sunnypilot.selfdrive.controls.lib.stop_end import CreepStop, StopEndHold, mid_brake_add
+from openpilot.sunnypilot.selfdrive.controls.lib.stop_end import CreepStop, EndGapTrim, StopEndHold, mid_brake_add
 
 
 # cap how fast the commanded curvature builds at the start of a lane change so the switch eases in instead of
@@ -73,6 +73,7 @@ class ControlsExt(ModelStateBase):
     self.stop_end = StopEndHold()  # stop end below 5 kph, see stop_end.py
     self.creep_stop = CreepStop()  # the soft stop after the driver's gas creep, same file
     self.creep_cmd = None
+    self.end_gap_trim = EndGapTrim()  # the 15-5 kph force trimmed to the stop distance, same file
     self.engage_gas_onset = EngageGasOnset()  # soft acceleration start after SET / RES above 30 km/h
 
     cloudlog.info("controlsd_ext is waiting for CarParamsSP")
@@ -200,6 +201,7 @@ class ControlsExt(ModelStateBase):
       self.creep_cmd = None
     if long_active and not CS.gasPressed and not CS.standstill:
       accel = mid_brake_add(accel, CS.vEgo)  # +0.08 brake between 20 and 40 kph, 0.03 less from 12 kph down
+      accel = self.end_gap_trim.update(accel, CS.vEgo, gap, lead.vLead if lead.present else 0.0)  # 15-5 kph: to the stop distance
     return self.stop_end.update(accel, CS.vEgo, CS.standstill, CS.gasPressed, long_active, gap, CS.aEgo)
 
   def desired_curvature_sp(self, new_desired_curvature: float, model_v2, v_ego: float, model_lat_active: bool) -> float:
