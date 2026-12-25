@@ -112,11 +112,22 @@ def stand(s, gap, n=20, v_lead=0.0, plan=-0.3):
   return outs
 
 
+def roll(s, gap0, gap1, v_lead=0.5, plan=-0.3):
+  """we stand, the lead rolls from gap0 to gap1 at v_lead and stands again"""
+  outs, gap = [], gap0
+  while gap < gap1:
+    gap = min(gap + v_lead * DT, gap1)
+    ss = s.update(True, 0.0, lead(d=gap, v=v_lead), plan)
+    outs.append((ss, s.floor(plan, 0.0, lead(d=gap, v=v_lead), 1.5)))
+  return outs + stand(s, gap1, 10, plan=plan)
+
+
 def test_creep_up_after_the_lead_moved_a_little():
   s = ls.LaunchStart(DT)
   assert all(o == (True, -0.3) for o in stand(s, 3.5))                 # standing behind a standing lead: nothing
-  assert all(o == (True, -0.3) for o in stand(s, 4.1))                 # it moved 0.6 m: not yet 4.3 m
-  outs = stand(s, 4.5)                                                 # it moved 1 m
+  roll(s, 3.5, 4.1, v_lead=0.28)                                       # it moved 0.6 m: not yet 4.3 m
+  assert s.creep_a is None
+  outs = roll(s, 4.1, 4.5, v_lead=0.28)                                # it moved 1 m
   assert outs[-1][0] is False and 0.0 < outs[-1][1] <= ls.CREEP_A_GO   # let go and creep
   v, gap = 0.0, 4.5
   for _ in range(400):                                                 # the car follows the request exactly
@@ -135,16 +146,40 @@ def test_creep_up_after_the_lead_moved_a_little():
 def test_creep_up_never_towards_a_lead_that_did_not_move():
   s = ls.LaunchStart(DT)
   assert all(o == (True, -0.3) for o in stand(s, 5.5, 200))            # stopped far back (10:53, 5.5 m): stays
-  assert stand(s, 6.1)[-1][0] is False                                 # until the lead moves
+  roll(s, 5.5, 6.1, v_lead=0.28)
+  assert s.creep_a is not None                                         # until the lead moves
+
+
+def test_creep_up_holds_on_to_the_target_it_stands_behind():
+  """route 00000095 15:01: standing 3.9 m behind a motorcycle, the radar lead flips to a target 8 m ahead and back"""
+  s = ls.LaunchStart(DT)
+  for _ in range(6):
+    assert all(o == (True, -0.3) for o in stand(s, 3.9, 20))
+    assert all(o == (True, -0.3) for o in stand(s, 8.2, 40))           # the far one, 2 s: no creep
+    assert all(o == (True, -0.3) for o in stand(s, 3.6, 20))
+    assert all(o == (True, -0.3) for o in stand(s, 4.05, 20))          # the near one's own scatter (3.5 - 4.07 m)
+  assert all(o == (True, -0.3) for o in stand(s, 8.2, 20))
+  assert all(o == (True, -0.3) for o in roll(s, 8.2, 9.4))             # the far one rolls on: still not ours
+  assert all(o == (True, -0.3) for o in stand(s, 3.8, 20))             # back on the near one ...
+  roll(s, 3.8, 4.8)                                                    # ... which now really moves up
+  assert s.creep_a is not None
+
+
+def test_creep_up_needs_the_lead_itself_to_have_moved():
+  s = ls.LaunchStart(DT)
+  stand(s, 3.9, 20)
+  for k in range(200):                                                 # the gap drifts out 0.9 m, the target stands
+    assert s.update(True, 0.0, lead(d=3.9 + 0.9 * min(k / 20, 1.0), v=0.1), -0.3) is True
+  assert s.creep_a is None
 
 
 def test_creep_up_gives_way():
-  for end in (dict(d=2.9), dict(present=False)):                       # something jumps in / the lead is lost
+  for end in (dict(d=2.9), dict(d=7.0), dict(present=False)):          # another target, nearer or farther / lead lost
     s = ls.LaunchStart(DT)
-    stand(s, 3.5); stand(s, 4.6)
+    stand(s, 3.5); roll(s, 3.5, 4.6)
     assert s.creep_a is not None
     assert s.update(True, 0.5, lead(**end), -0.3) is True and s.creep_a is None
   s = ls.LaunchStart(DT)
-  stand(s, 3.5); stand(s, 4.6)
+  stand(s, 3.5); roll(s, 3.5, 4.6)
   assert s.update(True, 0.5, lead(d=4.4), -1.5) is True                # the rest of the plan brakes hard
   assert s.floor(-1.5, 0.5, lead(d=4.4), 1.5) == -1.5

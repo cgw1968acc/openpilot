@@ -48,6 +48,16 @@ Three parts, as on dpcr:
    by CREEP_JUMP in one step), the rest of the plan brakes harder than CREEP_ABORT_A, or after CREEP_T_MAX. A lead
    that did not move is never approached (owner 2026-11-20: no closing up after a stop), and the next creep needs
    the lead to move again. A lead that drives off is still followed by parts 1 - 4 (the larger request wins).
+   Motorcycles (owner 2026-12-25, route 00000095 15:01: "stopped behind motorcycles the car moved again several
+   times - can it hold on to the one straight ahead and not move about?"): we stood 3.9 m behind one bike, the radar
+   lead flipped more than five times in 15 s between it (3.5 - 4.0 m) and a target at 7.3 - 8.4 m, and each flip to
+   the far one read as "the lead moved up": two creeps of +0.40, one ending 2.8 m behind the near bike. So the target
+   we stand behind is the closest gap seen while standing, and it has "moved up" only when
+     - the gap grew without a step: a step of CREEP_JUMP between two cycles is another target; after a step to a
+       farther one nothing is triggered until the radar is back on the near one, and
+     - the lead's own measured speed (above LAUNCH_V, the radar's standing noise) accounts for at least CREEP_TRAVEL
+       of the growth - a standing target farther away does not.
+   A running creep ends on a step in either direction.
 """
 LAUNCH_V = 0.25             # m/s
 LAUNCH_T = 0.15             # s
@@ -77,7 +87,8 @@ CREEP_BRAKE = 0.35       # m/s^2: the decel the approach speed is planned for
 CREEP_TAU = 0.8          # s
 CREEP_A_GO = 0.40        # m/s^2: enough for the hybrid to let go of the brake and roll
 CREEP_A_MIN = -0.60      # m/s^2
-CREEP_JUMP = 1.0         # m
+CREEP_JUMP = 1.0         # m: a step this large in the gap is another target
+CREEP_TRAVEL = 0.4       # share of the gap's growth that the lead's own measured speed must account for
 CREEP_ABORT_A = -1.0     # m/s^2: the rest of the plan brakes this hard - not our business any more
 CREEP_T_MAX = 15.0       # s
 
@@ -112,11 +123,28 @@ class CreepUp:
     self.reset()
 
   def reset(self):
-    self.gap_min: float | None = None  # the closest the lead was while we stood
+    self.gap_min: float | None = None  # the closest the lead was while we stood: the target we stand behind
+    self.gap_last: float | None = None
+    self.other = False                 # the radar is on another, farther target than the one we stand behind
+    self.travel = 0.0                  # m the lead itself was measured to move since gap_min
     self.t_trig = 0.0
     self.t_active: float | None = None
     self.gap_prev = 0.0
     self.moved = False                 # the car has rolled during this creep
+
+  def _standing(self, gap: float, v_lead: float) -> bool:
+    """we stand: has the target we stand behind moved up?"""
+    if self.gap_last is not None and abs(gap - self.gap_last) >= CREEP_JUMP:
+      self.other = gap > self.gap_last  # a step in the gap is another target, not a lead that moved
+    self.gap_last = gap
+    if self.other:
+      return False
+    if self.gap_min is None or gap < self.gap_min:
+      self.gap_min, self.travel = gap, 0.0
+    if v_lead > LAUNCH_V:
+      self.travel += v_lead * self.dt
+    grown = gap - self.gap_min
+    return gap >= CREEP_TRIGGER and grown >= CREEP_MOVED and self.travel >= CREEP_TRAVEL * grown
 
   def update(self, v_ego: float, lead, a_target: float) -> float | None:
     """the plan's acceleration while creeping up, or None"""
@@ -126,22 +154,21 @@ class CreepUp:
     gap = lead.dRel
     if self.t_active is None:
       if v_ego >= V_EGO:
-        self.gap_min, self.t_trig = None, 0.0
+        self.reset()
         return None
-      self.gap_min = gap if self.gap_min is None else min(self.gap_min, gap)
-      self.t_trig = self.t_trig + self.dt if gap >= CREEP_TRIGGER and gap - self.gap_min >= CREEP_MOVED else 0.0
+      self.t_trig = self.t_trig + self.dt if self._standing(gap, lead.vLead) else 0.0
       if self.t_trig < CREEP_T:
         return None
       self.t_active, self.gap_prev, self.moved = 0.0, gap, False
     self.t_active += self.dt
-    jumped = self.gap_prev - gap >= CREEP_JUMP
+    jumped = abs(self.gap_prev - gap) >= CREEP_JUMP  # another target, nearer or farther
     self.gap_prev = gap
     self.moved |= v_ego >= V_EGO
     room = gap - CREEP_TARGET
     if (jumped or a_target < CREEP_ABORT_A or self.t_active > CREEP_T_MAX or v_ego > 2.0 * CREEP_V_MAX or
         (self.moved and v_ego < V_EGO and room < 0.3) or (not self.moved and room < 0.3)):
       self.reset()
-      self.gap_min = gap  # the next creep needs the lead to move again
+      self.gap_min = self.gap_last = gap  # the next creep needs the lead to move again
       return None
     v_des = min(CREEP_V_MAX, (2.0 * CREEP_BRAKE * max(room, 0.0)) ** 0.5)
     return min(max((v_des - v_ego) / CREEP_TAU, CREEP_A_MIN), CREEP_A_GO)
