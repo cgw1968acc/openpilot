@@ -104,7 +104,10 @@ def write_bundle(path: str, parts: dict, extras: dict | None = None):
 
 def read_parts(path: str) -> tuple[dict, dict]:
   with open(path, "rb") as file:
-    data = memoryview(mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_COPY))
+    # private and writable like ACCESS_COPY, but without reserving the whole file up front: on the comma four (3.7 GB,
+    # no swap, kernel 4.9 heuristic overcommit) the 1.77 GB Lebowski pkl was refused with ENOMEM whenever free + page
+    # cache had dropped under its size, i.e. at every onroad later than about an hour after boot
+    data = memoryview(mmap.mmap(file.fileno(), 0, flags=mmap.MAP_PRIVATE | getattr(mmap, "MAP_NORESERVE", 0x4000), prot=mmap.PROT_READ | mmap.PROT_WRITE))
   if bytes(data[:len(MAGIC)]) != MAGIC:
     raise ValueError(f"{path} is not a plain tinygrad model, recompile it with compile_modeld.py")
   start = len(MAGIC) + 8 + struct.unpack_from("<Q", data, len(MAGIC))[0]
