@@ -17,6 +17,7 @@ class ToyotaFlagsSP(IntFlag):
   TSS2_SMOOTH = 32
   ENHANCED_BSM = 64
   SP_AUTO_BRAKE_HOLD = 128  # tncr: auto brake hold (auto_brake_hold.py)
+  ALTIS_HYBRID = 256  # tnpbb: the owner's Corolla Altis Hybrid, not the Corolla Cross Hybrid (car_variant.py)
 
 
 # kiBP, kiV for the PCM accel PID with TSS2_SMOOTH

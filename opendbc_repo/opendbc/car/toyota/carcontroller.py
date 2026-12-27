@@ -12,7 +12,8 @@ from opendbc.car.toyota.values import CAR, NO_STOP_TIMER_CAR, TSS2_CAR, \
                                         CarControllerParams, ToyotaFlags
 from opendbc.can import CANPacker
 
-from opendbc.sunnypilot.car.toyota.brake_onset import BrakeOnsetShaper
+from opendbc.sunnypilot.car.toyota.brake_onset import BrakeOnsetShaper, DeliveryMakeUp
+from opendbc.sunnypilot.car.toyota.car_variant import is_altis
 from opendbc.sunnypilot.car.toyota.auto_brake_hold import AutoBrakeHoldCarController
 from opendbc.sunnypilot.car.toyota.enhanced_bsm import EnhancedBsmCarController
 from opendbc.sunnypilot.car.toyota.gas_interceptor import GasInterceptorCarController
@@ -90,6 +91,7 @@ class CarController(CarControllerBase, GasInterceptorCarController):
     self.enhanced_bsm = EnhancedBsmCarController()
     self.auto_brake_hold = AutoBrakeHoldCarController(CP, CP_SP)  # sunnypilot hook (tncr): auto_brake_hold.py
     self.brake_onset = BrakeOnsetShaper(DT_CTRL * 3, -ACCEL_WINDDOWN_LIMIT / (DT_CTRL * 3))  # sunnypilot hook: brake_onset.py
+    self.delivery_makeup = DeliveryMakeUp(DT_CTRL * 3, is_altis(CP_SP))  # sunnypilot hook: Altis low-speed brake delivery, brake_onset.py
 
   def update(self, CC, CC_SP, CS, now_nanos):
     actuators = CC.actuators
@@ -271,8 +273,10 @@ class CarController(CarControllerBase, GasInterceptorCarController):
                                                speed=CS.out.vEgo,
                                                feedforward=pcm_accel_cmd,
                                                freeze_integrator=actuators.longControlState != LongCtrlState.pid)
+          pcm_accel_cmd = self.delivery_makeup.apply_sp(pcm_accel_cmd, self.prev_accel, CS.out.vEgo, not fcw_alert)  # sunnypilot hook
         else:
           self.long_pid.reset()
+          self.delivery_makeup.reset()  # sunnypilot hook
 
         # Along with rate limiting positive jerk above, this greatly improves gas response time
         # Consider the net acceleration request that the PCM should be applying (pitch included)

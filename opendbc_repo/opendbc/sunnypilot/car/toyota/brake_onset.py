@@ -219,3 +219,50 @@ class BrakeOnsetShaper:
       self.reset()
       return -self.stock_down_jerk * self.dt
     return self.down_step(accel_request, prev_accel, bypass=fcw, v_ego=v_ego, urgent=self.is_urgent(accel_request, False), lead=lead)
+
+
+# ---- Altis Hybrid only: the braking the car does not deliver at low speed (tnpbb, owner 2026-12-27: "move the Altis's
+# stop numbers over"). Port of dppb's BrakeHandoverFeedforward (tncr1_send/brake_onset.py), values as in dppb 894c98131,
+# the version the owner drove and called "longitudinal about right":
+#   - 6-17 km/h (full 10-14): the regen hand-over gives about 0.2 less than sent -> 25 % of the request, at most 0.20;
+#   - 4.5-10 km/h: LOW_EXTRA, the part of the deficit that is always there (333 recorded Altis stops, 2026-12-21:
+#     +0.24 / +0.18 / +0.15 / +0.07 / 0.00 less than sent at 10 / 8 / 5 / 4 / 3 km/h).
+# Without it a held command slows the Altis less and less down to 5 km/h and then bites as the deficit ends below
+# 4 km/h. Closed-loop sim of this branch's planner and stop end on the Altis plant (20 recorded lead stops,
+# long1224/sim/altis3.py): the real decel firms up by 0.52 on the way from 15 km/h to the stop without it, 0.25 with
+# it; stop distance median 3.04 -> 3.55 m, 16 of 20 inside 3.25-3.75 m (2 before).
+# The Cross does not under-deliver there (tncr 2026-10-15), so it never gets this: enabled only by the Altis flag.
+# No make-up for a request firmer than -1.5 (MAKEUP_REQ_W), none without a braking request, never under FCW.
+MAKEUP_MIN_REQUEST = -0.3
+MAKEUP_FRAC = 0.25
+MAKEUP_MAX = 0.2
+MAKEUP_V_BP = [6.0 / 3.6, 8.0 / 3.6, 10.0 / 3.6, 14.0 / 3.6, 17.0 / 3.6]  # m/s
+MAKEUP_V_W = [0.0, 0.5, 1.0, 1.0, 0.0]
+MAKEUP_REQ_BP = [-1.5, -1.0]
+MAKEUP_REQ_W = [0.0, 1.0]
+MAKEUP_RATE = 1.0  # m/s^3
+LOW_EXTRA_V_BP = [4.5 / 3.6, 5.2 / 3.6, 6.0 / 3.6, 7.0 / 3.6, 8.5 / 3.6, 10.0 / 3.6]  # m/s
+LOW_EXTRA = [0.0, 0.08, 0.13, 0.15, 0.10, 0.0]  # m/s^2
+
+
+class DeliveryMakeUp:
+  def __init__(self, dt: float, enabled: bool):
+    self.dt = dt
+    self.enabled = enabled
+    self.extra = 0.0
+
+  def reset(self) -> None:
+    self.extra = 0.0
+
+  def apply_sp(self, accel_cmd: float, accel_request: float, v_ego: float, active: bool) -> float:
+    """accel_cmd made firmer by what the Altis will not deliver; unchanged on any other car"""
+    if not self.enabled:
+      return accel_cmd
+    target = 0.0
+    if active and accel_request < MAKEUP_MIN_REQUEST:
+      w_req = float(np.interp(accel_request, MAKEUP_REQ_BP, MAKEUP_REQ_W))
+      target = float(np.interp(v_ego, MAKEUP_V_BP, MAKEUP_V_W)) * w_req * min(MAKEUP_MAX, MAKEUP_FRAC * -accel_request)
+      target += float(np.interp(v_ego, LOW_EXTRA_V_BP, LOW_EXTRA)) * w_req
+    step = MAKEUP_RATE * self.dt
+    self.extra = float(np.clip(target, self.extra - step, self.extra + step))
+    return accel_cmd - self.extra

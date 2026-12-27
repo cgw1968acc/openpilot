@@ -1,5 +1,5 @@
 from opendbc.car.structs import CarParams
-from opendbc.sunnypilot.car.toyota.car_variant import ALTIS_HYBRID, CROSS_HYBRID, car_variant, select, variant_from_can
+from opendbc.sunnypilot.car.toyota.car_variant import ALTIS_HYBRID, CROSS_HYBRID, car_variant, is_altis, select, variant_from_can
 
 Ecu = CarParams.Ecu
 
@@ -87,4 +87,13 @@ def test_the_altis_without_any_firmware_keeps_the_stock_set_speed():
   from opendbc.car.toyota.values import CAR
   for fp, want in ((ALTIS_CAN, True), (CROSS_CAN, False)):
     cp = CarInterface.get_params(CAR.TOYOTA_COROLLA_TSS2, fp, [], True, False, False)
-    assert CarInterface.get_params_sp(cp, CAR.TOYOTA_COROLLA_TSS2, fp, [], True, False, False).pcmCruiseSpeed is want
+    sp = CarInterface.get_params_sp(cp, CAR.TOYOTA_COROLLA_TSS2, fp, [], True, False, False)
+    assert sp.pcmCruiseSpeed is want
+    assert is_altis(sp) is want          # the flag the tuned modules read
+
+
+def test_another_toyota_is_never_the_altis():
+  from opendbc.car.toyota.interface import CarInterface
+  from opendbc.car.toyota.values import CAR
+  cp = CarInterface.get_params(CAR.TOYOTA_RAV4_TSS2, ALTIS_CAN, [], True, False, False)
+  assert not is_altis(CarInterface.get_params_sp(cp, CAR.TOYOTA_RAV4_TSS2, ALTIS_CAN, [], True, False, False))

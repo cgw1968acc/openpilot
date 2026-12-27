@@ -25,6 +25,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_v0 import Lat
 from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_split import LatControlTorqueSplit, SPLIT_ENABLED
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.sunnypilot.selfdrive.controls.lib.engage_gas_onset import EngageGasOnset
+from opendbc.sunnypilot.car.toyota.car_variant import is_altis
 from openpilot.sunnypilot.selfdrive.controls.lib.stop_end import CreepStop, EndGapTrim, GlideIn, StopEndHold, mid_brake_add
 
 
@@ -80,6 +81,7 @@ class ControlsExt(ModelStateBase):
     cloudlog.info("controlsd_ext is waiting for CarParamsSP")
     self.CP_SP = messaging.log_from_bytes(params.get("CarParamsSP", block=True), custom.CarParamsSP)
     cloudlog.info("controlsd_ext got CarParamsSP")
+    self.stop_end = StopEndHold(is_altis(self.CP_SP))  # the Altis Hybrid's stop end numbers, see stop_end.py ALTIS_*
 
     self.sm_services_ext = ['radarState', 'selfdriveStateSP']
     self.pm_services_ext = ['carControlSP']

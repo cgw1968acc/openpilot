@@ -202,7 +202,10 @@ class CarInterface(CarInterfaceBase):
     # keep the two conditions in sync (tncr18 7bbad13422 + cfd771a7b8; selfdrive/car/cruise.py has the consumer side).
     # Only the Cross: the owner's Altis Hybrid (same platform) keeps the stock set speed, mirrored from the PCM
     # (owner 2026-12-27: "only the Cross uses its special ceiling +/-5, the Altis is normal"), see car_variant.py.
-    if candidate == CAR.TOYOTA_COROLLA_TSS2 and stock_cp.openpilotLongitudinalControl and car_variant(car_fw, fingerprint) != ALTIS_HYBRID:
+    # The flag is what the modules that hold two sets of numbers read (CP_SP.flags, see car_variant.is_altis).
+    if candidate == CAR.TOYOTA_COROLLA_TSS2 and car_variant(car_fw, fingerprint) == ALTIS_HYBRID:
+      ret.flags |= ToyotaFlagsSP.ALTIS_HYBRID.value
+    elif candidate == CAR.TOYOTA_COROLLA_TSS2 and stock_cp.openpilotLongitudinalControl:
       ret.pcmCruiseSpeed = False
 
     return ret

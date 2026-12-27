@@ -71,3 +71,9 @@ def car_variant(car_fw, fingerprint=None) -> str:
 def select(variant: str, cross, altis):
   """The number (or table) for this car: `cross` unless the car is the Altis."""
   return altis if variant == ALTIS_HYBRID else cross
+
+
+def is_altis(CP_SP) -> bool:
+  """for the modules that run after the car is known: ToyotaFlagsSP.ALTIS_HYBRID in CarParamsSP, set by interface.py"""
+  from opendbc.sunnypilot.car.toyota.values import ToyotaFlagsSP
+  return bool(getattr(CP_SP, "flags", 0) & ToyotaFlagsSP.ALTIS_HYBRID.value)
