@@ -11,6 +11,7 @@ from functools import partial
 import gc
 import os
 os.environ['GMMU'] = '0'
+os.environ.setdefault('AM_POWER_LIMIT', '75')  # sunnypilot hook: chestnut GPU power cap in W (stock modeld's setdefault below would make it 100), see the commit text
 from tinygrad.device import Device
 import numpy as np
 import threading
