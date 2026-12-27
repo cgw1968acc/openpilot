@@ -5,6 +5,7 @@
     "CustomAccShortPressIncrement": 5,
     "CustomAccLongPressIncrement": 5,
     "LaneTurnDesire": true,
+    "Blendful": true,
     "CarPlatformBundle": {
       "platform": "TOYOTA_COROLLA_TSS2",
       "make": "Toyota",
