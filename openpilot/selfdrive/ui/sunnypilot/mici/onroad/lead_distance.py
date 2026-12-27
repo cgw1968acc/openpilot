@@ -14,8 +14,13 @@ sits at one fixed place: horizontally in the middle of the view, vertically on t
 The value is the radar distance radarState.leadOne.dRel, measured from the front of the car: the same number every
 stop is judged by. Shown while a lead is tracked, engaged or not. Below 10 m one decimal, from 10 m whole metres;
 HYST keeps it from flickering between two neighbouring values.
+Owner 2026-12-27: the unit "m" follows the number (smaller, on its baseline) and the number is a little smaller
+(46 px, was 52); number and unit are centred together.
 """
-SIZE = 52          # px
+SIZE = 46          # px (52 until 2026-12-27; owner: a little smaller, and show the unit)
+UNIT = "m"
+UNIT_SIZE = 30     # px
+UNIT_GAP = 6       # px between the number and the unit
 CENTRE_UP = 29     # px from the bottom edge of the view to the centre of the number = the torque bar's centre line
 HYST = 0.35        # share of one display step the value must pass its rounding edge by before the number changes
 DECIMAL_BELOW = 10.0  # m
@@ -50,5 +55,9 @@ class LeadDistance:
     from openpilot.system.ui.lib.text_measure import measure_text_cached
     label = text(self.shown)
     w = measure_text_cached(hud._font_bold, label, SIZE).x
-    pos = rl.Vector2(rect.x + rect.width / 2 - w / 2, rect.y + rect.height - CENTRE_UP - SIZE / 2)
-    H._draw_text(hud._font_bold, label, pos, SIZE, 1.0, rect)
+    w_unit = measure_text_cached(hud._font_bold, UNIT, UNIT_SIZE).x
+    # number and unit are centred as one piece; the unit sits on the number's baseline
+    x = rect.x + rect.width / 2 - (w + UNIT_GAP + w_unit) / 2
+    y = rect.y + rect.height - CENTRE_UP - SIZE / 2
+    H._draw_text(hud._font_bold, label, rl.Vector2(x, y), SIZE, 1.0, rect)
+    H._draw_text(hud._font_bold, UNIT, rl.Vector2(x + w + UNIT_GAP, y + SIZE - UNIT_SIZE - 3), UNIT_SIZE, 1.0, rect)
