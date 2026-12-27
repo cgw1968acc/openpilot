@@ -7,6 +7,8 @@ See the LICENSE.md file in the root directory for more details.
 
 from openpilot.sunnypilot.selfdrive.controls.lib.nnlc.nnlc import NeuralNetworkLateralControl
 from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_ext_override import LatControlTorqueExtOverride
+from opendbc.sunnypilot.car.toyota.car_variant import is_altis
+from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.altis.lat_engage_soft import LatEngageSoft
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.corrections import LateralPathCorrections
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.curve_bias import apply_curve_outward_bias
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.big_model_centering import InsidePullOut, StraightCentre, tightness_bias
@@ -53,7 +55,11 @@ class LatControlTorqueExt(NeuralNetworkLateralControl, LatControlTorqueExtOverri
     # tnpb2 additions apply to the stock torque controller (latcontrol_torque.LatControlTorque) only, as before the
     # plug-in refactor; sunnypilot's LatControlTorqueV0 (used when EnforceTorqueControl is off) creates this extension too
     from openpilot.selfdrive.controls.lib.latcontrol_torque import INTERP_SPEEDS, LatControlTorque
-    self.tn_stock_controller = isinstance(lac_torque, LatControlTorque)
+    # tnpbb: the Altis Hybrid keeps the stock torque controller as on dppb (no KP / friction / feed-forward schedule,
+    # no curvature correction here - its chain runs in controlsd, lateral_path/altis); only the soft take-over is added
+    self.altis = is_altis(CP_SP)
+    self.engage_soft = LatEngageSoft(lac_torque.dt) if self.altis else None
+    self.tn_stock_controller = isinstance(lac_torque, LatControlTorque) and not self.altis
     # tnpb2: Altis low-speed KP schedule on the stock torque PID (same speed breakpoints as stock)
     if self.tn_stock_controller:
       lac_torque.pid._k_p = [INTERP_SPEEDS, KP_INTERP_TN]
@@ -88,6 +94,11 @@ class LatControlTorqueExt(NeuralNetworkLateralControl, LatControlTorqueExtOverri
       return 1.0
     return 1.0 + self.small_model_weight.w * (get_low_speed_ff_gain(v_ego) - 1.0)
 
+  def engage_soft_sp(self, active: bool, output_torque: float, steer_max: float) -> float:
+    """sunnypilot hook at the end of LatControlTorque.update(): on the Altis the torque authority builds up over 2.5 s
+    after lateral control becomes active (lateral_path/altis/lat_engage_soft.py); any other car = unchanged"""
+    return self.engage_soft.update(active, output_torque, steer_max) if self.engage_soft is not None else output_torque
+
   def big_model_curvature_sp(self, desired_curvature: float, CS, active: bool, in_use: bool) -> float:
     """What the big model's request becomes: the speed-scheduled curve bias, the extra bias for a tight slow curve and
     the pull-out from the inside line, which only reduce the turn-in, then on straights a small pull towards the lane
@@ -107,6 +118,8 @@ class LatControlTorqueExt(NeuralNetworkLateralControl, LatControlTorqueExtOverri
     Small model: the tncr1 corrections. Big model: the model's line with the curve bias only. In between (FADE_T
     after the model changed) the two are blended, see lateral_path/model_switch.py."""
     self._v_ego = CS.vEgo
+    if self.altis:
+      return desired_curvature
     w = self.small_model_weight.update(self.model_v2, active)
     big_model_curvature = self.big_model_curvature_sp(desired_curvature, CS, active, w < 1.0)
     if w <= 0.0:
