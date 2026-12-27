@@ -42,6 +42,11 @@ ECO_COAST_MIN, ECO_COAST_MAX = -1.2, -0.05    # m/s^2: sanity clip on the coast 
 ECO_COAST_FLAT = -0.30                        # m/s^2
 ECO_COAST_COMP_SET_MAX = 30.0 / 3.6           # m/s
 TAPER_TIME = 1.0                              # s
+# Altis Hybrid only (dppb, owner 2026-11-03: "at high speed -5 must slow very smoothly - not lifting off the throttle
+# completely but only easing it"): from 80 km/h up, every drive mode, the decel is HIGH_FRAC of the pitch-aware coast
+# (-0.15 on the flat), so the PCM keeps some throttle; blended in from the mode's own value between 75 and 80 km/h
+HIGH_BP = [75.0 / 3.6, 80.0 / 3.6]            # m/s
+HIGH_FRAC = 0.5
 
 
 def coast_accel(pitch: float) -> float:
@@ -49,7 +54,8 @@ def coast_accel(pitch: float) -> float:
 
 
 class CruiseDecel:
-  def __init__(self):
+  def __init__(self, high_ease: bool = False):
+    self.high_ease = high_ease  # the Altis's eased throttle from 80 km/h up, see HIGH_FRAC
     self.latched: float | None = None
     self.latched_target: float | None = None
 
@@ -75,6 +81,11 @@ class CruiseDecel:
         self.latched = max(min(MIN_DECEL[profile], gap / RESPONSE_TIME[profile]), A_FLOOR)
         self.latched_target = v_target
       d = self.latched
+    if self.high_ease:
+      coast = float(np.clip(coast_accel(pitch), ECO_COAST_MIN, ECO_COAST_MAX)) if pitch is not None and coast_accel(pitch) < 0.0 else None
+      high = HIGH_FRAC * (coast if coast is not None else float(np.interp(v, ECO_DECEL_BP, ECO_DECEL_V)))
+      w_high = float(np.interp(v, HIGH_BP, [0.0, 1.0]))
+      d = (1.0 - w_high) * d + w_high * high
     return max(d, gap / TAPER_TIME)  # both negative: the gentler one, so the speed lands on the target
 
   def update(self, valid: bool, profile: int, v: float, v_cruise: float, a_min: float, a_min_default: float,

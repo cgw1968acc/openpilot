@@ -55,7 +55,7 @@ class LongitudinalPlannerSP:
     self.output_a_target = 0.
     self.stop_hold = StopHold()
     self.accel_profile = AccelProfile(mpc.dt, 2.0)  # ceiling by the ECO / NORMAL / SPORT switch, see accel_profile.py
-    self.cruise_decel = CruiseDecel()  # deceleration to a lowered set speed by drive mode, see cruise_decel.py
+    self.cruise_decel = CruiseDecel(high_ease=is_altis(CP_SP))  # deceleration to a lowered set speed by drive mode, see cruise_decel.py
     self.ev_glide = EvGlide(mpc.dt)  # eco: a light lift that lets the hybrid stop its engine, see ev_glide.py
     self.stop_line = StopLine(mpc.dt)  # a stop with no lead ends a little before the model's stop point, see stop_line.py
     self.launch_start = LaunchStart(mpc.dt)  # leave the standstill hold when the lead drives off, see launch_start.py

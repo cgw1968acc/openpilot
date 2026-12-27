@@ -82,3 +82,17 @@ def test_closed_loop_lands_on_the_set_speed_without_overshoot():
 def test_without_a_drive_mode_the_closed_loop_is_the_stock_one():
   stock = drive(NORMAL, 80 * KPH, 65 * KPH, valid=False)
   assert stock[1] == pytest.approx(-0.5)
+
+
+def test_altis_eases_the_throttle_from_80_and_is_the_same_below_75():
+  from openpilot.sunnypilot.selfdrive.controls.lib.cruise_decel import ECO, NORMAL, SPORT
+  for profile in (ECO, NORMAL, SPORT):
+    for v_kph in (30.0, 50.0, 70.0, 75.0):   # below the blend: the same number as every other car
+      a, b = CruiseDecel(), CruiseDecel(high_ease=True)
+      assert a.decel(profile, v_kph / 3.6, (v_kph - 10.0) / 3.6, 0.0) == b.decel(profile, v_kph / 3.6, (v_kph - 10.0) / 3.6, 0.0)
+    # 90 km/h, flat road, -10 km/h: half the coast (-0.15), not the mode's -0.30 (eco) / -0.79 (normal) / -0.93 (sport)
+    d = CruiseDecel(high_ease=True).decel(profile, 25.0, 25.0 - 10.0 / 3.6, 0.0)
+    assert abs(d - (-0.15)) < 1e-6
+    assert CruiseDecel().decel(profile, 25.0, 25.0 - 10.0 / 3.6, 0.0) < -0.29
+  # no pitch reading: half of the eco line at that speed
+  assert abs(CruiseDecel(high_ease=True).decel(NORMAL, 25.0, 20.0, None) - 0.5 * -0.30) < 1e-6
