@@ -2,6 +2,7 @@ from opendbc.car import Bus, structs, get_safety_config, uds
 from opendbc.car.toyota.carstate import CarState
 from opendbc.car.toyota.carcontroller import CarController
 from opendbc.car.toyota.radar_interface import RadarInterface
+from opendbc.sunnypilot.car.toyota.car_variant import ALTIS_HYBRID, car_variant
 from opendbc.car.toyota.values import Ecu, CAR, DBC, ToyotaFlags, CarControllerParams, TSS2_CAR, RADAR_ACC_CAR, NO_DSU_CAR, \
                                                   MIN_ACC_SPEED, EPS_SCALE, NO_STOP_TIMER_CAR, ToyotaSafetyFlags, UNSUPPORTED_DSU_CAR
 from opendbc.car.disable_ecu import disable_ecu
@@ -199,7 +200,9 @@ class CarInterface(CarInterfaceBase):
     # the target speed; a short press moves openpilot's target by CustomAccShortPressIncrement, a long press only moves the
     # PCM's own number (the ceiling). Depends on the set speed buttons synthesized from CLUTCH (0x361) in carstate.py, so
     # keep the two conditions in sync (tncr18 7bbad13422 + cfd771a7b8; selfdrive/car/cruise.py has the consumer side).
-    if candidate == CAR.TOYOTA_COROLLA_TSS2 and stock_cp.openpilotLongitudinalControl:
+    # Only the Cross: the owner's Altis Hybrid (same platform) keeps the stock set speed, mirrored from the PCM
+    # (owner 2026-12-27: "only the Cross uses its special ceiling +/-5, the Altis is normal"), see car_variant.py.
+    if candidate == CAR.TOYOTA_COROLLA_TSS2 and stock_cp.openpilotLongitudinalControl and car_variant(car_fw) != ALTIS_HYBRID:
       ret.pcmCruiseSpeed = False
 
     return ret

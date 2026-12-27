@@ -40,3 +40,18 @@ def test_everything_else_keeps_the_cross_numbers():
 def test_select():
   assert select(CROSS_HYBRID, -0.34, -0.32) == -0.34
   assert select(ALTIS_HYBRID, -0.34, -0.32) == -0.32
+
+
+def test_only_the_cross_tracks_the_set_speed_in_software():
+  from opendbc.car import structs
+  from opendbc.car.toyota.interface import CarInterface
+  from opendbc.car.toyota.values import CAR
+  fp = {0: {0x127: 8, 0x245: 5}, 1: {}, 2: {}}
+
+  def sp(car_fw):
+    cp = CarInterface.get_params(CAR.TOYOTA_COROLLA_TSS2, fp, car_fw, True, False, False)
+    return CarInterface.get_params_sp(cp, CAR.TOYOTA_COROLLA_TSS2, fp, car_fw, True, False, False)
+
+  assert sp(CROSS).pcmCruiseSpeed is False   # the ceiling mode: short press +/-5 in software
+  assert sp([]).pcmCruiseSpeed is False      # the Cross on its fixed platform (no firmware list)
+  assert sp(ALTIS).pcmCruiseSpeed is True    # stock: the set speed is the PCM's
