@@ -42,6 +42,7 @@ ALLOWED: dict[str, type | tuple[type, ...]] = {
   "CarPlatformBundle": dict,
   "ModelManager_DownloadRef": str,
   "LaneTurnDesire": bool,
+  "Blendful": bool,  # sunnypilot's own lane-centring nudge on top of the model (alpha toggle; needs a non-default model)
 }
 
 
