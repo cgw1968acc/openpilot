@@ -48,6 +48,7 @@ from openpilot.sunnypilot.modeld_v2.camera_offset_helper import CameraOffsetHelp
 from openpilot.sunnypilot.modeld_v2.light_frame import get_light_warp_matrix
 from openpilot.sunnypilot.livedelay.helpers import get_lat_delay
 from openpilot.sunnypilot.modeld_v2.big_model_retry import BigModelRetry, recover_in_place
+from openpilot.sunnypilot.modeld_v2.supply_guard import SupplyGuard
 from openpilot.sunnypilot.modeld_v2.modeld_base import ModelStateBase
 from openpilot.sunnypilot.modeld_v2.helpers import load_model
 from openpilot.sunnypilot.modeld_v2.frame_fusion import fused_with_warp
@@ -345,10 +346,11 @@ def main(demo=False):
   pub_socks = ["modelV2", "drivingModelData", "cameraOdometry", "modelDataV2SP"] + (["chestnutGpuState"] if CHESTNUT else [])
   pm = PubMaster(pub_socks)
   sm = SubMaster(["deviceState", "carState", "narrowRoadCameraState", "extrinsicsCalibration", "driverMonitoringState",
-                  "carControl", "controlsState", "lateralDelay"])
+                  "carControl", "controlsState", "lateralDelay", "chestnutState"])
 
   publish_state = PublishState()
   big_model_retry = BigModelRetry(1.0 / ModelConstants.MODEL_FREQ)
+  supply_guard = SupplyGuard()  # sunnypilot hook: leave the big model in good order outside 9 - 16 V, see supply_guard.py
   failed_big_model = None
   chestnut_state = ChestnutGpuState(pm, model.chestnut) if CHESTNUT else None
 
@@ -497,6 +499,7 @@ def main(demo=False):
     try:
       send_chestnut = (chestnut_state is not None and
                        run_count % round(model.constants.MODEL_FREQ / SERVICE_LIST['chestnutGpuState'].frequency) == 0)
+      supply_guard.check_sp(sm, model.chestnut)  # sunnypilot hook: raises into the fallback below
       model_output = model.run(bufs, transforms, inputs, chestnut_state.send if send_chestnut else None)
     except Exception:
       if not model.chestnut:
