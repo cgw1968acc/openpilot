@@ -190,7 +190,7 @@ class HomeLayout(Widget):
 
   def _refresh(self):
     self._version_text = self._get_version_text()
-    update_available = self.update_alert.refresh()
+    update_available = self.update_alert.refresh() and False  # sunnypilot hook: no update prompt / button on the home screen (a mistaken tap restarts the device); Settings and the automatic update are unchanged
     alert_count = self.offroad_alert.refresh()
     alerts_present = alert_count > 0
 

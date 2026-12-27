@@ -6,6 +6,7 @@ from opendbc.car.structs import car
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.common.hardware import COMMA_HARDWARE
 from openpilot.system.ui.lib.application import gui_app, FontWeight, TextAlignment, TextAlignmentVertical
+from openpilot.selfdrive.ui.sunnypilot.onroad.startup_text import tr_startup
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
@@ -102,7 +103,7 @@ def get_alert(sm: messaging.SubMaster) -> Alert | None:
     return None
 
   # Return current alert
-  return Alert(text1=ss.alertText1, text2=ss.alertText2, size=ss.alertSize.raw, status=ss.alertStatus.raw,
+  return Alert(text1=tr_startup(ss.alertText1), text2=tr_startup(ss.alertText2), size=ss.alertSize.raw, status=ss.alertStatus.raw,  # sunnypilot hook: the welcome alert follows the UI language
                visual_alert=ss.alertHudVisual, alert_type=ss.alertType)
 
 

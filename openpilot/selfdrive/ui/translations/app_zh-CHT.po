@@ -1169,3 +1169,11 @@ msgstr[1] "{} 分鐘前"
 msgid "✓ SUBSCRIBED"
 msgstr "✓ 已訂閱"
 
+
+#: openpilot/selfdrive/selfdrived/events.py (startup alert, shown via alert_renderer)
+msgid "Be ready to take over at any time"
+msgstr "隨時準備接手控制"
+
+#: openpilot/sunnypilot/selfdrive/selfdrived/events_base.py (startup alert, shown via alert_renderer)
+msgid "Always keep hands on wheel and eyes on road"
+msgstr "雙手保持在方向盤上，眼睛注視路面"
