@@ -1,0 +1,42 @@
+from opendbc.car.structs import CarParams
+from opendbc.sunnypilot.car.toyota.car_variant import ALTIS_HYBRID, CROSS_HYBRID, car_variant, select
+
+Ecu = CarParams.Ecu
+
+
+def _fw(*pairs):
+  return [CarParams.CarFw(ecu=e, fwVersion=v) for e, v in pairs]
+
+
+# as reported on the comma 3X, route 00000220 (2026-12-27)
+ALTIS = _fw((Ecu.abs, b'F152612800\x00\x00\x00\x00\x00\x00'), (Ecu.srs, b'8917F02D71\x00\x00\x00\x00\x00\x00'),
+            (Ecu.eps, b'\x018965B12470\x00\x00\x00\x00\x00\x00'),
+            (Ecu.fwdCamera, b'\x028646F1202100\x00\x00\x00\x008646G2601400\x00\x00\x00\x00'),
+            (Ecu.fwdRadar, b'\x018821F3301200\x00\x00\x00\x00'))
+# the Taiwan Corolla Cross Hybrid (fingerprints_ext.py)
+CROSS = _fw((Ecu.engine, b'\x02896630A67000\x00\x00\x00\x008966A4703000\x00\x00\x00\x00'),
+            (Ecu.eps, b'8965B16210\x00\x00\x00\x00\x00\x00'), (Ecu.abs, b'F152616070\x00\x00\x00\x00\x00\x00'),
+            (Ecu.fwdCamera, b'\x028646F1619000\x00\x00\x00\x008646G2601400\x00\x00\x00\x00'))
+
+
+def test_the_altis_is_recognised_from_its_firmware():
+  assert car_variant(ALTIS) == ALTIS_HYBRID
+
+
+def test_the_altis_with_one_ecu_missing_is_still_the_altis():
+  assert car_variant([f for f in ALTIS if f.ecu != Ecu.abs]) == ALTIS_HYBRID
+  assert car_variant([f for f in ALTIS if f.ecu != Ecu.eps]) == ALTIS_HYBRID
+
+
+def test_everything_else_keeps_the_cross_numbers():
+  assert car_variant(CROSS) == CROSS_HYBRID
+  assert car_variant([]) == CROSS_HYBRID       # fixed platform, no firmware query (the Cross)
+  assert car_variant(None) == CROSS_HYBRID
+  assert car_variant([f for f in ALTIS if f.ecu == Ecu.eps]) == CROSS_HYBRID  # one match alone is not enough
+  # the shared second camera version (8646G2601400) and the radar must not count
+  assert car_variant(_fw((Ecu.fwdCamera, b'\x028646F1619000\x00\x00\x00\x008646G2601400'), (Ecu.fwdRadar, b'\x018821F3301200'))) == CROSS_HYBRID
+
+
+def test_select():
+  assert select(CROSS_HYBRID, -0.34, -0.32) == -0.34
+  assert select(ALTIS_HYBRID, -0.34, -0.32) == -0.32
