@@ -1,5 +1,5 @@
 from opendbc.car.structs import CarParams
-from opendbc.sunnypilot.car.toyota.car_variant import ALTIS_HYBRID, CROSS_HYBRID, car_variant, select
+from opendbc.sunnypilot.car.toyota.car_variant import ALTIS_HYBRID, CROSS_HYBRID, car_variant, select, variant_from_can
 
 Ecu = CarParams.Ecu
 
@@ -55,3 +55,36 @@ def test_only_the_cross_tracks_the_set_speed_in_software():
   assert sp(CROSS).pcmCruiseSpeed is False   # the ceiling mode: short press +/-5 in software
   assert sp([]).pcmCruiseSpeed is False      # the Cross on its fixed platform (no firmware list)
   assert sp(ALTIS).pcmCruiseSpeed is True    # stock: the set speed is the PCM's
+
+
+ALTIS_CAN = {0: {0x127: 8, 0x245: 5, 0x3AE: 8}, 1: {}, 2: {}}
+CROSS_CAN = {0: {0x127: 8, 0x245: 5, 0x32C: 8, 0x3FD: 8, 0x639: 8}, 1: {}, 2: {}}
+
+
+def test_the_car_is_known_from_its_own_broadcasts():
+  assert variant_from_can(ALTIS_CAN) == ALTIS_HYBRID
+  assert variant_from_can(CROSS_CAN) == CROSS_HYBRID
+  # no firmware answer at all (a failed query, or the Cross's fixed platform): the broadcasts still decide
+  assert car_variant([], ALTIS_CAN) == ALTIS_HYBRID
+  assert car_variant(None, CROSS_CAN) == CROSS_HYBRID
+  # and they outrank the firmware
+  assert car_variant(CROSS, ALTIS_CAN) == ALTIS_HYBRID
+  assert car_variant(ALTIS, CROSS_CAN) == CROSS_HYBRID
+
+
+def test_unclear_broadcasts_fall_back_to_the_firmware():
+  mixed = {0: {0x3AE: 8, 0x32C: 8}}
+  partial = {0: {0x32C: 8, 0x3FD: 8}}
+  for fp in (None, {}, {0: {}}, {0: {0x127: 8}}, mixed, partial):
+    assert variant_from_can(fp) is None
+    assert car_variant(ALTIS, fp) == ALTIS_HYBRID
+    assert car_variant(CROSS, fp) == CROSS_HYBRID
+  assert variant_from_can({0: {}, 2: {0x3AE: 8}}) is None   # bus 0 only
+
+
+def test_the_altis_without_any_firmware_keeps_the_stock_set_speed():
+  from opendbc.car.toyota.interface import CarInterface
+  from opendbc.car.toyota.values import CAR
+  for fp, want in ((ALTIS_CAN, True), (CROSS_CAN, False)):
+    cp = CarInterface.get_params(CAR.TOYOTA_COROLLA_TSS2, fp, [], True, False, False)
+    assert CarInterface.get_params_sp(cp, CAR.TOYOTA_COROLLA_TSS2, fp, [], True, False, False).pcmCruiseSpeed is want
