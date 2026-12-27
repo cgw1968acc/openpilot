@@ -22,6 +22,7 @@ Limits, on purpose:
   - only the keys in ALLOWED, with a type check; anything else in the file is skipped and logged. No key that opens
     access to the device (SSH, ADB, GitHub keys), none that disables updates, none that touches calibration or the
     learned values;
+  - only the device types listed in the file ("device_types", e.g. ["mici"] = comma four); no list = every device;
   - one way: the result is a log line (errorLogMessage, kept in the qlog) saying which keys were written.
 """
 import hashlib
@@ -73,9 +74,29 @@ def applied_hash(state_file: str = STATE_FILE) -> str:
     return ""
 
 
-def apply(params, enabled: bool, path: str = SETTINGS_FILE, state_file: str = STATE_FILE) -> list[str]:
+def device_types(path: str = SETTINGS_FILE) -> list[str] | None:
+  """the device types the file is meant for ("device_types" in the file); None = every device"""
+  try:
+    with open(path, "rb") as f:
+      types = json.loads(f.read()).get("device_types")
+    return [str(t) for t in types] if isinstance(types, list) else None
+  except Exception:
+    return None
+
+
+def this_device_type() -> str:
+  from openpilot.common.hardware import HARDWARE
+  return HARDWARE.get_device_type()
+
+
+def apply(params, enabled: bool, path: str = SETTINGS_FILE, state_file: str = STATE_FILE, device_type: str | None = None) -> list[str]:
   """write the listed, allowed keys once per content of the file; returns the keys written"""
   if not enabled:
+    return []
+  # tnpbb runs on both of the owner's devices: the settings in the file are the Cross's (comma four). On the Altis's
+  # comma 3X the fixed platform "Corolla Cross" would skip the firmware query, and the car would be taken for the Cross.
+  wanted = device_types(path)
+  if wanted is not None and (device_type or this_device_type()) not in wanted:
     return []
   digest, values = read_settings(path)
   if not digest or digest == applied_hash(state_file):

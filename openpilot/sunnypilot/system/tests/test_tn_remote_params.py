@@ -64,3 +64,17 @@ def test_missing_or_broken_file_does_nothing(tmp_path):
   bad = tmp_path / "bad.json"
   bad.write_text("{not json")
   assert M.apply(params, True, str(bad), str(tmp_path / "applied")) == [] and params.d == {}
+
+
+def test_only_on_the_listed_device_types(tmp_path):
+  p = tmp_path / "s.json"
+  p.write_text(json.dumps({"device_types": ["mici"], "params": {"CustomAccShortPressIncrement": 5}}))
+  state = str(tmp_path / "applied")
+  three_x = FakeParams()
+  assert M.apply(three_x, True, str(p), state, device_type="tizi") == [] and three_x.d == {}   # the Altis's comma 3X
+  four = FakeParams()
+  assert M.apply(four, True, str(p), state, device_type="mici") == ["CustomAccShortPressIncrement"]
+
+
+def test_shipped_file_is_for_the_comma_four_only():
+  assert M.device_types() == ["mici"]

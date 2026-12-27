@@ -1,5 +1,6 @@
 {
   "note": "Corolla Cross / comma four (owner's device). Applied once per change of this file, see tn_remote_params.py.",
+  "device_types": ["mici"],
   "params": {
     "CustomAccIncrementsEnabled": true,
     "CustomAccShortPressIncrement": 5,
