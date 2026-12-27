@@ -23,6 +23,8 @@ from openpilot.sunnypilot.selfdrive.controls.lib.stop_hold import StopHold
 from openpilot.sunnypilot.selfdrive.controls.lib.stop_line import StopLine
 from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 from openpilot.sunnypilot.models.helpers import get_active_bundle
+from opendbc.sunnypilot.car.toyota.car_variant import is_altis
+from openpilot.sunnypilot.selfdrive.controls.lib.altis_long.planner_hooks import AltisPlanner
 
 LongitudinalPlanSource = custom.LongitudinalPlanSP.LongitudinalPlanSource
 
@@ -57,6 +59,7 @@ class LongitudinalPlannerSP:
     self.ev_glide = EvGlide(mpc.dt)  # eco: a light lift that lets the hybrid stop its engine, see ev_glide.py
     self.stop_line = StopLine(mpc.dt)  # a stop with no lead ends a little before the model's stop point, see stop_line.py
     self.launch_start = LaunchStart(mpc.dt)  # leave the standstill hold when the lead drives off, see launch_start.py
+    self.altis_planner = AltisPlanner(mpc.dt) if is_altis(CP_SP) else None  # the Altis Hybrid's own modules, altis_long/
 
   # LongitudinalPlanner assigns this every frame: a release shorter than the debounce keeps the stop
   @property
@@ -91,6 +94,14 @@ class LongitudinalPlannerSP:
       cs.vEgo, cs.aEgo, cs.vCruise * CV.KPH_TO_MS, cs_sp.engineOff, cs_sp.engineRpm, cs_sp.hvSoc,
       cc.orientationNED[1] if len(cc.orientationNED) == 3 else 0.0, cs.steeringAngleDeg, sm['radarState'].leadOne)
     return (cap if glide is None else min(cap, glide)), LongitudinalPlanSource.cruise, False
+
+  def altis_v_cruise_sp(self, sm: messaging.SubMaster, v_ego: float, v_cruise: float) -> float:
+    """the Altis slows a little before a sharp bend (altis_long/curve_speed.py); any other car = unchanged"""
+    return self.altis_planner.v_cruise(sm['modelV2'], v_ego, v_cruise) if self.altis_planner is not None else v_cruise
+
+  def altis_a_target_sp(self, a_target: float, v_ego: float, sm: messaging.SubMaster, off: bool) -> float:
+    """the Altis's closer low-speed following and its urgent brake on the chosen target; any other car = unchanged"""
+    return self.altis_planner.a_target(a_target, v_ego, sm['radarState'].leadOne, off) if self.altis_planner is not None else a_target
 
   def cruise_decel_sp(self, sm: messaging.SubMaster, v: float, v_cruise: float, a_min: float, a_min_default: float) -> tuple[float, float]:
     """the cruise law's target speed and lower bound while slowing to a lowered set speed (cruise_decel.py)"""

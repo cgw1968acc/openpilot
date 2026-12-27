@@ -14,6 +14,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.common.simple_kalman import KF1D
 
 from opendbc.car import structs
+from openpilot.sunnypilot.selfdrive.controls.lib.altis_long.radar_hooks import guard_leads_sp, lead_guards_sp, match_tracks_sp
 from opendbc.car.hyundai.values import HyundaiFlags
 from opendbc.sunnypilot.car.hyundai.values import HyundaiFlagsSP
 
@@ -158,8 +159,9 @@ def get_lead(v_ego: float, ready: bool, tracks: dict[int, Track], lead_msg: capn
              model_v_ego: float, lead_prob: float, CP: structs.CarParams, CP_SP: structs.CarParamsSP,
              low_speed_override: bool = True) -> dict[str, Any]:
   # Determine leads, this is where the essential logic happens
-  if len(tracks) > 0 and ready and lead_prob > .5:
-    track = match_vision_to_track(v_ego, lead_msg, tracks)
+  match_tracks = match_tracks_sp(CP_SP, v_ego, lead_msg, tracks)  # sunnypilot hook: the Altis's radar pairing
+  if len(match_tracks) > 0 and ready and lead_prob > .5:
+    track = match_vision_to_track(v_ego, lead_msg, match_tracks)
   else:
     track = None
 
@@ -200,6 +202,7 @@ class RadarD:
     self.tracks: dict[int, Track] = {}
     self.kalman_params = KalmanParams(DT_MDL)
     self.lead_prob_filters = [FirstOrderFilter(0.0, 0.2, DT_MDL) for _ in range(2)]
+    self.lead_guards = lead_guards_sp(CP_SP, DT_MDL)  # sunnypilot hook
 
     self.v_ego = 0.0
     self.v_ego_hist = deque([0.0], maxlen=int(round(delay / DT_MDL))+1)
@@ -257,10 +260,10 @@ class RadarD:
         else:
           self.lead_prob_filters[i].update(lead_prob)
 
-      self.radar_state.leadOne = get_lead(self.v_ego, self.ready, self.tracks, leads_v3[0], model_v_ego, self.lead_prob_filters[0].x,
-                                          self.CP, self.CP_SP, low_speed_override=True)
-      self.radar_state.leadTwo = get_lead(self.v_ego, self.ready, self.tracks, leads_v3[1], model_v_ego, self.lead_prob_filters[1].x,
-                                          self.CP, self.CP_SP, low_speed_override=False)
+      leads = [get_lead(self.v_ego, self.ready, self.tracks, leads_v3[i], model_v_ego, self.lead_prob_filters[i].x,
+                        self.CP, self.CP_SP, low_speed_override=(i == 0)) for i in range(2)]
+      leads = guard_leads_sp(self.lead_guards, self.v_ego, leads, self.tracks, [f.x for f in self.lead_prob_filters])  # sunnypilot hook
+      self.radar_state.leadOne, self.radar_state.leadTwo = leads
 
   def publish(self, pm: messaging.PubMaster):
     assert self.radar_state is not None

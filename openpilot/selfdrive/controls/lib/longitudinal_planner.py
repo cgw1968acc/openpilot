@@ -117,6 +117,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration + curve_offset
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
+    v_cruise = self.altis_v_cruise_sp(sm, v_ego, v_cruise)  # sunnypilot hook: the Altis slows before a sharp bend
     v_cruise, a_cruise_min = self.cruise_decel_sp(sm, self.v_desired_filter.x, v_cruise, a_cruise_min, A_CRUISE_MIN)  # sunnypilot hook: decel to a lowered set speed
     self.a_cruise = get_cruise_accel(v_cruise, self.v_desired_filter.x, self.a_cruise, prev_output_a_target, self.dt, a_cruise_min)
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
@@ -130,6 +131,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     candidates = self.model_accel_candidate_sp(candidates, LongitudinalPlanSource.e2e, curve_offset, v_ego, sm['radarState'].leadOne, sm['modelV2'], sm['carState'].gasPressed)  # sunnypilot hook: the model slows, it does not hold back
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
+    output_a_target = self.altis_a_target_sp(output_a_target, v_ego, sm, reset_state)  # sunnypilot hook: the Altis's follow gap and urgent brake
     self.output_should_stop = self.launch_start.update(any(should_stop for _, _, should_stop in candidates), v_ego,
                                                        sm['radarState'].leadOne, output_a_target)  # sunnypilot hook
     output_a_target = self.launch_start.floor(output_a_target, v_ego, sm['radarState'].leadOne, candidates[3][0])  # sunnypilot hook: no slow start behind a lead that leaves

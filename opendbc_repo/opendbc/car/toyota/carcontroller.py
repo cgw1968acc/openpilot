@@ -14,6 +14,7 @@ from opendbc.can import CANPacker
 
 from opendbc.sunnypilot.car.toyota.brake_onset import BrakeOnsetShaper, DeliveryMakeUp
 from opendbc.sunnypilot.car.toyota.car_variant import is_altis
+from opendbc.sunnypilot.car.toyota.urgent_switch import UrgentSend
 from opendbc.sunnypilot.car.toyota.auto_brake_hold import AutoBrakeHoldCarController
 from opendbc.sunnypilot.car.toyota.enhanced_bsm import EnhancedBsmCarController
 from opendbc.sunnypilot.car.toyota.gas_interceptor import GasInterceptorCarController
@@ -91,6 +92,7 @@ class CarController(CarControllerBase, GasInterceptorCarController):
     self.enhanced_bsm = EnhancedBsmCarController()
     self.auto_brake_hold = AutoBrakeHoldCarController(CP, CP_SP)  # sunnypilot hook (tncr): auto_brake_hold.py
     self.brake_onset = BrakeOnsetShaper(DT_CTRL * 3, -ACCEL_WINDDOWN_LIMIT / (DT_CTRL * 3))  # sunnypilot hook: brake_onset.py
+    self.urgent_send = UrgentSend(DT_CTRL * 3, is_altis(CP_SP))  # sunnypilot hook: the Altis's urgent brake is sent as it is
     self.delivery_makeup = DeliveryMakeUp(DT_CTRL * 3, is_altis(CP_SP))  # sunnypilot hook: Altis low-speed brake delivery, brake_onset.py
 
   def update(self, CC, CC_SP, CS, now_nanos):
@@ -232,8 +234,9 @@ class CarController(CarControllerBase, GasInterceptorCarController):
         self.prev_accel = min(pcm_accel_cmd, 0.0) if CS.out.standstill and self.prev_accel < 0.0 and pcm_accel_cmd > self.prev_accel else self.prev_accel
         # sunnypilot hook: soft first brake by speed range, see opendbc/sunnypilot/car/toyota/brake_onset.py
         winddown = self.brake_onset.winddown_sp(pcm_accel_cmd, self.prev_accel, CC.longActive, fcw_alert, CS.out.vEgo, CC_SP.leadOne)
+        max_brake = self.urgent_send.update(CS.out.vEgo, CC_SP.leadOne, CC.longActive, actuators.accel, self.params.ACCEL_MIN)  # sunnypilot hook
         if CC.longActive:
-          pcm_accel_cmd = rate_limit(pcm_accel_cmd, self.prev_accel, winddown, ACCEL_WINDUP_LIMIT)
+          pcm_accel_cmd = rate_limit(pcm_accel_cmd, self.prev_accel, winddown, ACCEL_WINDUP_LIMIT) if not max_brake else max(actuators.accel, self.params.ACCEL_MIN)
         self.prev_accel = pcm_accel_cmd
 
         # calculate amount of acceleration PCM should apply to reach target, given pitch.
@@ -272,8 +275,9 @@ class CarController(CarControllerBase, GasInterceptorCarController):
           pcm_accel_cmd = self.long_pid.update(error_future,
                                                speed=CS.out.vEgo,
                                                feedforward=pcm_accel_cmd,
-                                               freeze_integrator=actuators.longControlState != LongCtrlState.pid)
+                                               freeze_integrator=actuators.longControlState != LongCtrlState.pid or max_brake)
           pcm_accel_cmd = self.delivery_makeup.apply_sp(pcm_accel_cmd, self.prev_accel, CS.out.vEgo, not fcw_alert)  # sunnypilot hook
+          pcm_accel_cmd = max(actuators.accel, self.params.ACCEL_MIN) if max_brake else pcm_accel_cmd  # sunnypilot hook: urgent brake as it is
         else:
           self.long_pid.reset()
           self.delivery_makeup.reset()  # sunnypilot hook
