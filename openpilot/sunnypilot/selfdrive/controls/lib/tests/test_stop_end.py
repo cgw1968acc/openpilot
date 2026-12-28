@@ -7,6 +7,8 @@ from itertools import pairwise
 
 import pytest
 
+import openpilot.sunnypilot.selfdrive.controls.lib.stop_end as se
+
 from openpilot.common.realtime import DT_CTRL
 from openpilot.sunnypilot.selfdrive.controls.lib import stop_end
 from openpilot.sunnypilot.selfdrive.controls.lib.stop_end import StopEndHold, V_START, HOLD_AFTER_STANDSTILL, HOLD_RATE, \
@@ -61,24 +63,26 @@ def test_a_light_hold_is_released_in_two_steps_and_flat_through_the_stop():
   assert run(h, -2.0, 0.0, standstill=True) == A_END                             # the stop instant = the moment before
 
 
-def test_a_firm_hold_is_released_once_as_before():
+def test_a_firm_hold_is_released_once_and_later_than_a_light_one():
   h = StopEndHold()
   v, out = 4.9 * KPH, []
   while v > 0.:
     out.append((v, run(h, -1.25, v, a_ego=-1.25)))
     v -= 1.25 * DT_CTRL
   first = next(i for i, (_, c) in enumerate(out) if c > -1.25)
-  assert out[first][0] == pytest.approx(REL_LEAD_T * 1.25, abs=0.02)
+  assert out[first][0] == pytest.approx(se.REL_LEAD_T_FIRM * 1.25, abs=0.02)   # 0.50 s, not 0.68: its brake lets go sooner
   cmds = [c for _, c in out]
   assert all(b >= a for a, b in zip(cmds, cmds[1:])) and cmds[first + int(REL_T / DT_CTRL) + 1] == A_END
 
 
 def test_the_release_follows_the_decel_the_car_has():
-  for a_ego, v_rel in ((-0.6, 0.6 * REL_LEAD_T), (-1.2, 1.2 * REL_LEAD_T), (-5.0, 1.39)):   # only an emergency stop releases from 5 kph
+  for held, a_ego, v_rel in ((-1.0, -0.6, 0.6 * REL_LEAD_T), (-1.0, -1.2, 1.2 * REL_LEAD_T), (-1.2, -1.2, 1.2 * se.REL_LEAD_T_FIRM),
+                             (-1.1, -1.1, 1.1 * (REL_LEAD_T + se.REL_LEAD_T_FIRM) / 2), (-1.0, -5.0, 1.39)):   # only an emergency stop releases from 5 kph
     h = StopEndHold()
     v, got = 4.99 * KPH, None
     while v > 0. and got is None:
-      if run(h, -1.2, v, a_ego=a_ego) > -1.2:
+      run(h, held, v, a_ego=a_ego)
+      if h.rel_rate > 0.:   # the release itself, not the first small part
         got = v
       v -= 0.002
     assert got == pytest.approx(min(v_rel, 4.99 * KPH), abs=0.01)
@@ -278,7 +282,7 @@ def test_a_little_more_brake_at_medium_speed_and_a_little_less_from_12_kph_down(
 
 def test_a_stop_already_inside_the_last_moments_goes_straight_to_the_end_value():
   h = StopEndHold()   # comes below 5 kph so hard that it stands within REL_LEAD_T: no first step, one release
-  o = [run(h, -2.6, 4.9 * KPH, a_ego=-2.6) for _ in range(int(REL_T / DT_CTRL) + 2)]
+  o = [run(h, -3.0, 4.9 * KPH, a_ego=-3.0) for _ in range(int(REL_T / DT_CTRL) + 2)]
   assert h.rel1 is None and o[-1] == A_END and all(b >= a for a, b in zip(o, o[1:]))
 
 

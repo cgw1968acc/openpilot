@@ -111,6 +111,22 @@ already crawls the longest, so its stop is exactly as before (same Monte Carlo: 
 holds, 29 % -> 10 % with the ignored small release; firm holds 0 % both).
 It still only ever releases, and nothing changes above the speed at which the car is 1.0 s from standing.
 
+Owner 2026-12-28, bookmark 23:13:11 (route 000000a9, a red light with no lead, from 60 kph): "the stop was not
+smooth". The command was held at -1.38, released to A_END at 2.9 kph, the car's decel went from -1.46 to +0.12 within
+0.6 s and it rolled on at 1.5 - 1.8 kph for 1.6 s before it stood. Not a single case: all releases of the backups of
+12-25 and 12-28 (67), by the held command, the speed left when the brake has let go (decel above -0.5) and how long
+the car then rolls:
+  held -1.2 and firmer (12)   1.2 - 2.1 kph left, 1.1 - 2.2 s rolling, every one; the car does not slow at A_END from
+                              there (decel +0.1 .. +0.2 at first)
+  held -1.0 .. -1.2 (9)       1.0 - 1.5 kph, 0.4 - 2.0 s
+  held lighter than -1.0      0 - 0.9 kph, mostly 0 - 0.3 s (many stand before the brake has let go: the jolt side)
+A firm hold lets go 0.33 - 0.44 s after the command reaches A_END whatever its depth, so at 1.4 - 1.8 m/s^2 the
+0.68 s lead leaves 0.4 - 0.6 m/s. Commanding the release dt later takes decel * dt off that speed (the brake has not
+answered yet in that time): for 0.4 kph left the twelve need 0.14 - 0.28 s later, mean 0.20. REL_LEAD_T_FIRM 0.50 (a little short of that mean, to stay on the rolling side of the spread)
+for a held command of REL1_A_NONE (-1.2) or firmer, REL_LEAD_T as before from REL1_A_FULL (-1.0) on lighter, in
+between in proportion. On the twelve that leaves 0.1 - 1.0 kph (median 0.5) and none of them stands before its brake
+has let go. A held command of -1.0 or lighter is released exactly as before.
+
 It starts when the car is below V_START and the system asks for at least A_MIN; a lighter brake (creeping in a queue)
 is left alone until it reaches A_MIN and is held there.
 
@@ -139,8 +155,14 @@ REL1_T = 0.3                 # s it takes
 REL1_A_NONE = -1.2           # m/s^2: a held command this firm or firmer has no first part (its brake lets go quickly)
 REL1_A_FULL = -1.0           # m/s^2: all of it from here on lighter
 REL_MIN_DECEL = 0.3          # m/s^2: floor for the deceleration used in the time-to-stand estimate
+REL_LEAD_T_FIRM = 0.50       # s, the same for a firm hold (REL1_A_NONE or firmer): its brake lets go sooner, see the 12-28 note
 EASE_FRAC = 0.0              # share of the held command taken off below 5 kph: 0.08 was driven and bought nothing
 EASE_RATE = 0.4              # m/s^3
+
+
+def rel_lead_time(cmd: float) -> float:
+  """s before the car would stand that the release is commanded, for this held command"""
+  return float(np.interp(cmd, [REL1_A_NONE, REL1_A_FULL], [REL_LEAD_T_FIRM, REL_LEAD_T]))
 
 
 class StopEndHold:
@@ -191,7 +213,7 @@ class StopEndHold:
       self.cmd = min(self.cmd + EASE_RATE * DT_CTRL, max(self.a0 * (1.0 - EASE_FRAC), self.cmd), max(A_END, self.cmd))
     decel = max(-a_ego, REL_MIN_DECEL)
     if self.rel_rate == 0.0 and self.cmd < A_END and not standstill:
-      if v_ego <= REL_LEAD_T * decel:  # the car stands within REL_LEAD_T at its present decel: the rest of the way
+      if v_ego <= rel_lead_time(self.a0) * decel:  # the car stands within the lead time at its present decel: the rest of the way
         self.rel_rate = (A_END - self.cmd) / REL_T
       elif self.rel1 is None and v_ego <= REL1_LEAD_T * decel:  # within REL1_LEAD_T: the first, small part
         self.rel1_frac = REL1_FRAC * float(np.interp(self.cmd, [REL1_A_NONE, REL1_A_FULL], [0.0, 1.0]))

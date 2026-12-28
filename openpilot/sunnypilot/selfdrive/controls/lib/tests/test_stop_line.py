@@ -62,15 +62,15 @@ def test_it_moves_at_its_rate_is_bounded_and_never_raises_the_models_request():
   s = sl.StopLine(DT)
   prev = -0.5
   for _ in range(60):
-    s.odo -= 10 * KPH * DT
-    a, _ = s.update(-0.5, False, 10 * KPH, model(3.0), False, None)   # far too close for the margin
+    s.odo -= 20 * KPH * DT
+    a, _ = s.update(-0.5, False, 20 * KPH, model(3.0), False, None)   # far too close for the margin
     assert 0.0 <= prev - a <= sl.RATE * DT + 1e-9
     prev = a
   assert a == pytest.approx(-0.5 - sl.EXTRA_MAX)                      # bounded
   hard, _ = approach(sl.StopLine(DT), 20 * KPH, 15.0, -3.0, n=100)    # the model already brakes harder
   assert hard == -3.0
   for _ in range(100):                                                # the stop is no longer planned: eased back
-    b, _ = s.update(-0.5, False, 10 * KPH, model(None, end=50.0), False, None)
+    b, _ = s.update(-0.5, False, 20 * KPH, model(None, end=50.0), False, None)
     assert 0.0 <= b - a <= sl.RATE * DT + 1e-9 or b == -0.5
     a = b
   assert a == -0.5
@@ -103,3 +103,27 @@ def test_standing_at_the_aim_it_does_not_roll_on_and_leaves_at_once_when_the_mod
   assert s.update(0.8, False, 0.0, model(None, end=40.0), False, None) == (0.8, False)  # green: gone in the same cycle
   assert s.stop_pos is None
   assert s.update(0.8, False, 1.0, model(None, end=40.0), False, None) == (0.8, False)
+
+
+def test_close_to_the_stop_the_request_is_not_lowered_any_further():
+  s = sl.StopLine(DT)
+  for _ in range(round(0.4 / DT)):                                     # 0.4 s at 20 kph: some of it is on
+    s.odo -= 20 * KPH * DT
+    s.update(-0.5, False, 20 * KPH, model(3.0), False, None)
+  on = s.extra
+  assert -0.45 < on < -0.35
+  for _ in range(round(2.0 / DT)):                                     # below 12 kph and still too close: it stays
+    s.odo -= 10 * KPH * DT
+    a, _ = s.update(-0.5, False, 10 * KPH, model(3.0), False, None)
+  assert s.extra == on and a == pytest.approx(-0.5 + on)
+  s.odo -= 13.5 * KPH * DT                                             # 12 - 15 kph: at half the rate
+  s.update(-0.5, False, 13.5 * KPH, model(3.0), False, None)
+  assert on - s.extra == pytest.approx(0.5 * sl.RATE * DT)
+  s2 = sl.StopLine(DT)
+  for _ in range(100):                                                 # never on above 15 kph: nothing is added at 10
+    s2.odo -= 10 * KPH * DT
+    a, _ = s2.update(-0.5, False, 10 * KPH, model(3.0), False, None)
+  assert a == -0.5
+  s.odo = s.stop_pos - 30.0                                            # room again: it still eases at the full rate
+  b, _ = s.update(-0.5, False, 10 * KPH, model(30.0), False, None)
+  assert b - (-0.5 + s.extra) == 0 and s.extra > on

@@ -51,6 +51,7 @@ LEAD_FAR = 20.0     # m: a lead up to this far beyond the model's stop point is 
 V_STAND = 0.3       # m/s
 HOLD_A = -0.1       # m/s^2 while standing at the aim
 HOLD_GO = 3.0       # m beyond the remembered point the model's plan must reach before the hold ends
+ADD_V_BP = [12.0 / 3.6, 15.0 / 3.6]  # m/s: below the first the candidate is not lowered any further, see update()
 
 
 class StopLine:
@@ -118,5 +119,6 @@ class StopLine:
       return a_model + self.extra, should_stop
     need = -v_ego ** 2 / (2.0 * max(room, ROOM_MIN))
     target = float(np.clip(need - a_model, -EXTRA_MAX * w, 0.0))
-    self.extra += float(np.clip(target - self.extra, -RATE * self.dt, RATE * self.dt))
+    add_rate = RATE * float(np.interp(v_ego, ADD_V_BP, [0.0, 1.0]))  # close to the stop: what is there stays or eases
+    self.extra += float(np.clip(target - self.extra, -add_rate * self.dt, RATE * self.dt))
     return a_model + self.extra, should_stop
