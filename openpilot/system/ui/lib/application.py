@@ -680,6 +680,7 @@ class GuiApplication(GuiApplicationExt):
         font = rl.load_font_ex((fspath / NOTO_FONTS[language]).as_posix(), 48,
                                codepoints, len(codepoints))
       rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
+      self.smooth_font_sp(font, self.big_ui())  # sunnypilot hook: the big screen's text as before (mipmaps + trilinear)
       self._fallback_fonts[language] = font
     return self._fallback_fonts[language]
 
@@ -708,6 +709,7 @@ class GuiApplication(GuiApplicationExt):
                                codepoints, len(codepoints))
         if font_weight_file != FontWeight.UNIFONT:
           rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
+          self.smooth_font_sp(font, self.big_ui())  # sunnypilot hook: the big screen's text as before (mipmaps + trilinear)
         self._fonts[font_weight_file] = font
     if multilang.requires_font_fallback():
       self.fallback_font()
