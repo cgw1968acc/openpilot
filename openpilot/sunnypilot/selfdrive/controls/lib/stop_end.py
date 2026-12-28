@@ -143,27 +143,12 @@ EASE_FRAC = 0.0              # share of the held command taken off below 5 kph: 
 EASE_RATE = 0.4              # m/s^3
 
 
-# ---- the Altis Hybrid's numbers (tnpbb, owner 2026-12-27: "move the Altis's stop numbers over") ----
-# Same logic, three numbers differ. The Altis's brake answers later at walking speed (sent command -> real decel:
-# 0.4-0.5 s below 5 km/h, the Cross 0.3 s), so a release commanded 0.68 s before the car stands arrives after it:
-# closed-loop sim on the Altis plant (stopdb/dsim.py PLANT=1221, 20 recorded lead stops, long1224/sim/altis2.py /
-# altis3.py) real decel 0.1 s before the stand -0.66 with the Cross's timing, -0.47 with 1.1 s (the Cross: -0.42);
-# with the send side's delivery make-up (opendbc brake_onset.DeliveryMakeUp) -0.40, stop distance median 3.55 m.
-# 0.9 s leaves -0.51, 1.3 s gives the same -0.46 but ends 0.1 m closer. Standing: -0.32, the owner's Altis value.
-ALTIS_A_MIN = -0.32        # m/s^2 (the Cross: A_MIN)
-ALTIS_REL_LEAD_T = 1.1     # s (the Cross: REL_LEAD_T)
-ALTIS_REL1_LEAD_T = 1.42   # s (the Cross: REL1_LEAD_T; the same 0.32 s ahead of the main release)
-
-
 class StopEndHold:
-  def __init__(self, altis: bool = False):
-    self.a_min = ALTIS_A_MIN if altis else A_MIN
-    self.rel_lead_t = ALTIS_REL_LEAD_T if altis else REL_LEAD_T
-    self.rel1_lead_t = ALTIS_REL1_LEAD_T if altis else REL1_LEAD_T
+  def __init__(self):
     self.holding = False
     self.standstill_t = 0.0
-    self.a0 = self.a_min   # the held command
-    self.cmd = self.a_min  # what is sent: a0, or on its way to A_END in the last moments
+    self.a0 = A_MIN   # the held command
+    self.cmd = A_MIN  # what is sent: a0, or on its way to A_END in the last moments
     self.rel_rate = 0.0
     self.rel1 = None  # the level of the first, small release once it has begun
     self.rel1_frac = 0.0
@@ -192,7 +177,7 @@ class StopEndHold:
       self.reset()
       return accel
     if not self.holding:
-      if accel > self.a_min:
+      if accel > A_MIN:
         return accel  # a lighter brake than A_MIN, e.g. creeping: untouched
       self.holding = True
       self.a0, self.hold = accel, None
@@ -206,9 +191,9 @@ class StopEndHold:
       self.cmd = min(self.cmd + EASE_RATE * DT_CTRL, max(self.a0 * (1.0 - EASE_FRAC), self.cmd), max(A_END, self.cmd))
     decel = max(-a_ego, REL_MIN_DECEL)
     if self.rel_rate == 0.0 and self.cmd < A_END and not standstill:
-      if v_ego <= self.rel_lead_t * decel:  # the car stands within REL_LEAD_T at its present decel: the rest of the way
+      if v_ego <= REL_LEAD_T * decel:  # the car stands within REL_LEAD_T at its present decel: the rest of the way
         self.rel_rate = (A_END - self.cmd) / REL_T
-      elif self.rel1 is None and v_ego <= self.rel1_lead_t * decel:  # within REL1_LEAD_T: the first, small part
+      elif self.rel1 is None and v_ego <= REL1_LEAD_T * decel:  # within REL1_LEAD_T: the first, small part
         self.rel1_frac = REL1_FRAC * float(np.interp(self.cmd, [REL1_A_NONE, REL1_A_FULL], [0.0, 1.0]))
         self.rel1 = self.cmd + self.rel1_frac * (A_END - self.cmd)
     if self.rel_rate > 0.0:

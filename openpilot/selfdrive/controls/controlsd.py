@@ -136,7 +136,8 @@ class Controls(ControlsExt):
 
     # accel PID loop
     pid_accel_limits = self.CI.get_pid_accel_limits(self.CP, self.CP_SP, CS.vEgo, CS.vCruise * CV.KPH_TO_MS)
-    actuators.accel = float(self.LoC.update(CC.longActive, CS, long_plan.aTarget, long_plan.shouldStop, pid_accel_limits))
+    a_target = self.long_target_sp(long_plan, CS, CC.longActive, pid_accel_limits, self.sm)  # sunnypilot hook: the plan's target (the Altis: dppb's smoother)
+    actuators.accel = float(self.LoC.update(CC.longActive, CS, a_target, long_plan.shouldStop, pid_accel_limits))
     actuators.accel = float(self.stop_end_accel_sp(actuators.accel, CS, CC.longActive, self.sm))  # sunnypilot hook: stop end below 5 kph
 
     # Steering PID loop and lateral MPC

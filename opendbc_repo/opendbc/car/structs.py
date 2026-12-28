@@ -173,3 +173,7 @@ class CarStateSP:
   engineOff: bool = auto_field()
   engineRpm: float = auto_field()
   hvSoc: float = auto_field()  # hybrid battery state of charge, -1 = unknown
+  # Toyota PCM_CRUISE: the PCM's own net request and creep force (the Altis's creep stop, altis_long/creep_stop.py)
+  pcmValid: bool = auto_field()
+  pcmAccelNet: float = auto_field()
+  pcmNeutralForce: float = auto_field()

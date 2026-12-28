@@ -26,6 +26,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_split import 
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.sunnypilot.selfdrive.controls.lib.engage_gas_onset import EngageGasOnset
 from opendbc.sunnypilot.car.toyota.car_variant import is_altis
+from openpilot.sunnypilot.selfdrive.controls.lib.altis_long.controls_hooks import AltisControls, pcm_from_sp
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.altis import AltisLateral
 from openpilot.sunnypilot.selfdrive.controls.lib.stop_end import CreepStop, EndGapTrim, GlideIn, StopEndHold, mid_brake_add
 
@@ -82,10 +83,10 @@ class ControlsExt(ModelStateBase):
     cloudlog.info("controlsd_ext is waiting for CarParamsSP")
     self.CP_SP = messaging.log_from_bytes(params.get("CarParamsSP", block=True), custom.CarParamsSP)
     cloudlog.info("controlsd_ext got CarParamsSP")
-    self.stop_end = StopEndHold(is_altis(self.CP_SP))  # the Altis Hybrid's stop end numbers, see stop_end.py ALTIS_*
+    self.altis_long = AltisControls(CP) if is_altis(self.CP_SP) else None  # the Altis Hybrid's own stop (dppb's), altis_long/controls_hooks.py
     self.altis_lateral = AltisLateral(DT_CTRL) if is_altis(self.CP_SP) else None  # the Altis's lateral chain, lateral_path/altis
 
-    self.sm_services_ext = ['radarState', 'selfdriveStateSP']
+    self.sm_services_ext = ['radarState', 'selfdriveStateSP'] + (['carStateSP'] if self.altis_long is not None else [])
     self.pm_services_ext = ['carControlSP']
 
   def initialize_lateral_control(self, lac, CI, dt):
@@ -188,9 +189,25 @@ class ControlsExt(ModelStateBase):
     self.lane_change_start_t = 0.0
     return new_desired_curvature
 
+  @staticmethod
+  def _radar_lead(sm: messaging.SubMaster):
+    return sm['radarState'].leadOne if sm.alive['radarState'] and sm.valid['radarState'] else None
+
+  def long_target_sp(self, long_plan, CS, long_active: bool, accel_limits, sm: messaging.SubMaster) -> float:
+    """the target longcontrol tracks: the plan's; on the Altis Hybrid through dppb's steady-cruise smoother
+    (altis_long/controls_hooks.py), which also notes longcontrol's state from before its update"""
+    if self.altis_long is None:
+      return long_plan.aTarget
+    return self.altis_long.long_target(self.LoC, long_plan, CS, long_active, self._radar_lead(sm), accel_limits)
+
   def stop_end_accel_sp(self, accel: float, CS, long_active: bool, sm: messaging.SubMaster) -> float:
     """what goes to the car after longcontrol: the soft acceleration start after an engagement (engage_gas_onset.py),
-    the soft stop after the driver's gas creep, and the stop end below 5 kph (both stop_end.py)"""
+    the soft stop after the driver's gas creep, and the stop end below 5 kph (both stop_end.py).
+    The Altis Hybrid runs dppb's chain instead (altis_long/controls_hooks.py)."""
+    if self.altis_long is not None:
+      pcm = pcm_from_sp(sm['carStateSP'] if sm.alive['carStateSP'] else None)
+      return self.altis_long.long_accel(self.LoC, accel, CS, sm['longitudinalPlan'], long_active, self.calibrated_pose,
+                                        pcm, self.engage_gas_onset)
     state = self.LoC.long_control_state
     accel = self.engage_gas_onset.update(accel, CS, state == LongCtrlState.off, state == LongCtrlState.pid)
     lead = sm['radarState'].leadOne

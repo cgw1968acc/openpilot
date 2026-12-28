@@ -12,7 +12,8 @@ from opendbc.car.toyota.values import CAR, NO_STOP_TIMER_CAR, TSS2_CAR, \
                                         CarControllerParams, ToyotaFlags
 from opendbc.can import CANPacker
 
-from opendbc.sunnypilot.car.toyota.brake_onset import BrakeOnsetShaper, DeliveryMakeUp
+from opendbc.sunnypilot.car.toyota.altis_send.send import AltisSend
+from opendbc.sunnypilot.car.toyota.brake_onset import BrakeOnsetShaper
 from opendbc.sunnypilot.car.toyota.car_variant import is_altis
 from opendbc.sunnypilot.car.toyota.urgent_switch import UrgentSend
 from opendbc.sunnypilot.car.toyota.auto_brake_hold import AutoBrakeHoldCarController
@@ -93,7 +94,7 @@ class CarController(CarControllerBase, GasInterceptorCarController):
     self.auto_brake_hold = AutoBrakeHoldCarController(CP, CP_SP)  # sunnypilot hook (tncr): auto_brake_hold.py
     self.brake_onset = BrakeOnsetShaper(DT_CTRL * 3, -ACCEL_WINDDOWN_LIMIT / (DT_CTRL * 3))  # sunnypilot hook: brake_onset.py
     self.urgent_send = UrgentSend(DT_CTRL * 3, is_altis(CP_SP))  # sunnypilot hook: the Altis's urgent brake is sent as it is
-    self.delivery_makeup = DeliveryMakeUp(DT_CTRL * 3, is_altis(CP_SP))  # sunnypilot hook: Altis low-speed brake delivery, brake_onset.py
+    self.altis_send = AltisSend(self.params) if is_altis(CP_SP) else None  # sunnypilot hook: the Altis Hybrid's send side (dppb's), altis_send/send.py
 
   def update(self, CC, CC_SP, CS, now_nanos):
     actuators = CC.actuators
@@ -276,11 +277,12 @@ class CarController(CarControllerBase, GasInterceptorCarController):
                                                speed=CS.out.vEgo,
                                                feedforward=pcm_accel_cmd,
                                                freeze_integrator=actuators.longControlState != LongCtrlState.pid or max_brake)
-          pcm_accel_cmd = self.delivery_makeup.apply_sp(pcm_accel_cmd, self.prev_accel, CS.out.vEgo, not fcw_alert)  # sunnypilot hook
           pcm_accel_cmd = max(actuators.accel, self.params.ACCEL_MIN) if max_brake else pcm_accel_cmd  # sunnypilot hook: urgent brake as it is
         else:
           self.long_pid.reset()
-          self.delivery_makeup.reset()  # sunnypilot hook
+
+        if self.altis_send is not None:  # sunnypilot hook: the Altis's own send side decides, altis_send/send.py
+          pcm_accel_cmd, net_acceleration_request = self.altis_send.update_sp(CC, CC_SP.leadOne, CS, stopping, fcw_alert, hud_control.leadDistanceBars, max_brake, self.pitch.x, self.pitch_hp.x, self.accel)
 
         # Along with rate limiting positive jerk above, this greatly improves gas response time
         # Consider the net acceleration request that the PCM should be applying (pitch included)

@@ -244,6 +244,7 @@ class CarStateExt:
 
     # drive-mode switch for the planner's acceleration profile (GEAR_PACKET is the message the gear is read from)
     self.hybrid_engine_sp(ret_sp, cp)
+    self.pcm_request_sp(ret_sp, cp)
     if not self.CP.flags & ToyotaFlags.SECOC.value:
       ret_sp.driveModeValid, ret_sp.driveModeProfile = read_drive_mode(cp.vl["GEAR_PACKET"], self.CP.carFingerprint)
 
@@ -264,6 +265,15 @@ class CarStateExt:
     if not is_metric or stock_speed <= 0.0 or ui_kph < 2 * CLUSTER_MIN_KPH:
       return stock_speed
     return set_speed_target(ui_kph)
+
+  @staticmethod
+  def pcm_request_sp(ret_sp, cp) -> None:
+    """the PCM's own net request and its creep force (PCM_CRUISE ACCEL_NET / NEUTRAL_FORCE), for the Altis's soft stop
+    after the driver's gas creep (altis_long/creep_stop.py, dppb's set_pcm_ext); not valid where the car has neither"""
+    pcm = cp.vl["PCM_CRUISE"] if "PCM_CRUISE" in cp.vl else {}
+    ret_sp.pcmValid = "ACCEL_NET" in pcm and "NEUTRAL_FORCE" in pcm
+    if ret_sp.pcmValid:
+      ret_sp.pcmAccelNet, ret_sp.pcmNeutralForce = float(pcm["ACCEL_NET"]), float(pcm["NEUTRAL_FORCE"])
 
   def hybrid_engine_sp(self, ret_sp, cp) -> None:
     """engine stopped / rpm / battery state of charge of a hybrid, for the eco battery-first ceiling and EV glide

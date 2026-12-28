@@ -10,6 +10,7 @@ from opendbc.car import structs
 from openpilot.common.constants import CV
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
+from openpilot.selfdrive.controls.lib.drive_helpers import should_stop
 from openpilot.sunnypilot.selfdrive.controls.lib.e2e_alerts_helper import E2EAlertsHelper
 from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control.smart_cruise_control import SmartCruiseControl
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist import SpeedLimitAssist
@@ -100,8 +101,17 @@ class LongitudinalPlannerSP:
     return self.altis_planner.v_cruise(sm['modelV2'], v_ego, v_cruise) if self.altis_planner is not None else v_cruise
 
   def altis_a_target_sp(self, a_target: float, v_ego: float, sm: messaging.SubMaster, off: bool) -> float:
-    """the Altis's closer low-speed following and its urgent brake on the chosen target; any other car = unchanged"""
-    return self.altis_planner.a_target(a_target, v_ego, sm['radarState'].leadOne, off) if self.altis_planner is not None else a_target
+    """the Altis's stop slope, closer low-speed following and urgent brake on the chosen target; any other car = unchanged"""
+    if self.altis_planner is None:
+      return a_target
+    return self.altis_planner.a_target(a_target, v_ego, sm['radarState'].leadOne, off,
+                                       sm['selfdriveState'].experimentalMode, sm['carState'].aEgo)
+
+  def altis_should_stop_sp(self, stop: bool, v_ego: float, a_target: float) -> bool:
+    """the Altis also counts as stopping when the target it is given holds the brake below walking pace (dppb's rule:
+    the stop slope keeps its end value while the MPC, still short of its own stop point, would roll on); any other car
+    = unchanged"""
+    return stop or (self.altis_planner is not None and should_stop(v_ego, a_target))
 
   def cruise_decel_sp(self, sm: messaging.SubMaster, v: float, v_cruise: float, a_min: float, a_min_default: float) -> tuple[float, float]:
     """the cruise law's target speed and lower bound while slowing to a lowered set speed (cruise_decel.py)"""

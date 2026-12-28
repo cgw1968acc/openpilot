@@ -458,6 +458,9 @@ struct CarStateSP @0xb86e6369214c01c8 {
   engineOff @3 :Bool;      # hybrid: the combustion engine is stopped
   engineRpm @4 :Float32;
   hvSoc @5 :Float32;       # hybrid battery state of charge (Toyota 0x380 HV_SOC_PCT), -1 = unknown
+  pcmValid @6 :Bool;       # Toyota PCM_CRUISE: the two values below are reported
+  pcmAccelNet @7 :Float32;     # m/s^2: the PCM's own net request (ACCEL_NET)
+  pcmNeutralForce @8 :Float32; # N: the creep force the PCM reports (NEUTRAL_FORCE)
 }
 
 struct LiveMapDataSP @0xf416ec09499d9d19 {
