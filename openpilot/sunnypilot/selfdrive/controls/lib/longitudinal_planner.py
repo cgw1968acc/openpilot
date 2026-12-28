@@ -104,8 +104,8 @@ class LongitudinalPlannerSP:
     """the Altis's stop slope, closer low-speed following and urgent brake on the chosen target; any other car = unchanged"""
     if self.altis_planner is None:
       return a_target
-    return self.altis_planner.a_target(a_target, v_ego, sm['radarState'].leadOne, off,
-                                       sm['selfdriveState'].experimentalMode, sm['carState'].aEgo)
+    # dppb's experimental-mode flag stays off: this base's selfdriveState has no experimentalMode (reading it killed plannerd)
+    return self.altis_planner.a_target(a_target, v_ego, sm['radarState'].leadOne, off, False, sm['carState'].aEgo)
 
   def altis_should_stop_sp(self, stop: bool, v_ego: float, a_target: float) -> bool:
     """the Altis also counts as stopping when the target it is given holds the brake below walking pace (dppb's rule:

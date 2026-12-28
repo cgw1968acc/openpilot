@@ -43,6 +43,31 @@ def test_stop_slope_reads_radar_state():
   assert p.a_target(-0.2, 30.0 / 3.6, radar_lead(16.0, 0.0, present=False), False, False, -0.2) == -0.2
 
 
+def test_planner_hook_methods_read_the_real_messages():
+  # the hook lines of longitudinal_planner.py with the messages plannerd really gets (2026-12-28: a field this base's
+  # selfdriveState does not have was read here and plannerd died on the car; the closed-loop sim used stand-ins)
+  import pytest
+  try:
+    from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
+  except ImportError:   # a host without the compiled messaging library; runs on the device
+    pytest.skip('messaging not built')
+  ev = lambda which: getattr(log.Event.new_message(**{which: {}}), which)
+  rs = log.RadarState.new_message()
+  rs.leadOne.present, rs.leadOne.dRel, rs.leadOne.vLead = True, 16.0, 0.0
+  cs = ev('carState'); cs.vEgo, cs.aEgo = 30.0 / 3.6, -0.2
+  sm = {'radarState': rs.as_reader(), 'carState': cs.as_reader(), 'selfdriveState': ev('selfdriveState').as_reader(),
+        'modelV2': ev('modelV2').as_reader()}
+  me = N(altis_planner=AltisPlanner(DT_MDL))
+  out = -0.2
+  for _ in range(30):
+    out = LongitudinalPlannerSP.altis_a_target_sp(me, -0.2, 30.0 / 3.6, sm, False)
+  assert out < -0.8
+  assert LongitudinalPlannerSP.altis_v_cruise_sp(me, sm, 20.0, 25.0) == 25.0
+  assert LongitudinalPlannerSP.altis_should_stop_sp(me, False, 0.1, -0.32) is True
+  assert LongitudinalPlannerSP.altis_should_stop_sp(me, False, 2.0, -0.32) is False
+  assert LongitudinalPlannerSP.altis_should_stop_sp(N(altis_planner=None), False, 0.1, -0.32) is False   # any other car
+
+
 def test_controls_hooks_read_the_real_messages():
   from openpilot.cereal import custom
   from openpilot.selfdrive.controls.lib.longcontrol import LongControl, LongCtrlState
