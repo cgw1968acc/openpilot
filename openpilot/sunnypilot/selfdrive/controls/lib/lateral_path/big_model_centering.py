@@ -132,6 +132,74 @@ class InsidePullOut:
     return desired_curvature * (1. - take / abs(a))
 
 
+# Owner 2026-12-28, route 000000a9 22:59 (bookmark, big model, ALKA only): "this long left curve should be driven at 55
+# on the dash and centred; this time the car was on the OUTSIDE and the steering felt short of torque - maybe the
+# system corrects outwards too much". It does. The curve has a radius of 72 m (circle fit on the GPS track) and was
+# found in six routes by position and heading; camera from the lane centre over the same 19-20 s, true / dash speed:
+#   09-25 tncr18 47.6 / 53.5 km/h  0.95 m inside     11-28 dpcr  48.9 / 54.9  0.87 m inside
+#   09-26 tncr18 47.4 / 53.3       0.93 m inside     12-17 tncrb 44.9 / 50.7  1.25 m inside
+#   11-09 dpcr   49.7 / 55.9       0.39 m inside     12-28 tncrb 46.2 / 52.1  0.30 m OUTSIDE, up to 0.61 m
+# On 12-28 the right line came to 0.93 m from the camera (half the car is 0.91 m) and the car swung out and back three
+# times, period about 6.5 s, the torque peaking at 0.86-0.96 of the limit on every pull back. The request sent was 89 %
+# of the model's (speed schedule 5.5 % + tightness_bias 6 %); on 12-17 it was 95 %. The two fractions were measured on
+# models that cut the inside and they do not look at where the car is.
+# OutsideRelief: when the camera is measured towards the OUTSIDE of the curve, the outward fractions are given back in
+# proportion - none within RELIEF_BP[0], all of them from RELIEF_BP[1]. It never asks for more than the model itself
+# does, so it cannot turn the car in beyond the model's own line, and in the middle or on the inside it does nothing
+# (the pull-out above keeps working there). Same trust conditions as the pull-out; in that curve the INSIDE line was
+# the badly seen one (0.33-0.58) and the outside line was good (0.83-0.94), so the outside line alone is enough when
+# the lane width is remembered.
+RELIEF_BP = [0.20, 0.40]   # m towards the outside: share of the outward bias given back
+RELIEF_V = [0.0, 1.0]
+
+
+class OutsideRelief:
+  def __init__(self, dt: float):
+    self.dt = dt
+    self.ok_t = 0.0
+    self.share = 0.0   # 0 .. 1 of the outward bias given back
+    self.width = None  # m, lane width from when both lines were trusted
+    self.width_age = WIDTH_KEEP_T
+
+  def target(self, model_curvature: float, v_ego: float, model_v2) -> float | None:
+    """share of the bias to give back, or None when the lane lines cannot be trusted right now"""
+    self.width_age += self.dt
+    if model_v2 is None or len(model_v2.laneLines) < 4 or len(model_v2.laneLineProbs) < 4:
+      return None
+    left, right = model_v2.laneLines[1], model_v2.laneLines[2]
+    if len(left.y) == 0 or len(right.y) == 0:
+      return None
+    p_left, p_right = model_v2.laneLineProbs[1], model_v2.laneLineProbs[2]
+    d_left, d_right = -left.y[0], right.y[0]
+    a = model_curvature * v_ego ** 2
+    if min(p_left, p_right) >= MIN_PROB:
+      width = d_left + d_right
+      if not WIDTH_RANGE[0] < width < WIDTH_RANGE[1]:
+        return None
+      self.width = width if self.width is None or self.width_age >= WIDTH_KEEP_T else \
+        self.width + (width - self.width) * min(self.dt / WIDTH_TAU, 1.)
+      self.width_age = 0.0
+      right_of_centre = (d_left - d_right) / 2.
+      outside = right_of_centre if a < 0. else -right_of_centre   # a left curve has negative curvature: right = outside
+    else:
+      p_out, d_out = (p_right, d_right) if a < 0. else (p_left, d_left)
+      if p_out < MIN_PROB or self.width is None or self.width_age >= WIDTH_KEEP_T or not 0. < d_out < self.width:
+        return None
+      outside = self.width / 2. - d_out
+    return float(np.interp(abs(a), CURVE_A_BP, CURVE_A_V) * np.interp(outside, RELIEF_BP, RELIEF_V))
+
+  def update(self, biased_curvature: float, model_curvature: float, v_ego: float, model_v2, allowed: bool) -> float:
+    """the biased curvature moved back towards the model's own request by the share that is due"""
+    tgt = self.target(model_curvature, v_ego, model_v2) if allowed else None
+    self.ok_t = self.ok_t + self.dt if tgt is not None else 0.0
+    if tgt is None or self.ok_t < HOLD_T:
+      tgt = 0.0
+    self.share += (tgt - self.share) * self.dt / TAU
+    if self.share <= 0.:
+      return biased_curvature
+    return biased_curvature + min(self.share, 1.) * (model_curvature - biased_curvature)
+
+
 # Owner 2026-12-25, Lebowski (1.77 GB big model): "at town and trunk-road speeds it sits a little to the right" (asked
 # after the numbers, confirmed by feel, simulation shown, then "yes"). Routes 00000084-91, big model, straights
 # (|lat accel| < 0.3), both lines seen, hands off, 19.5 min at 30-70 km/h over 10 routes: the car is right of the lane

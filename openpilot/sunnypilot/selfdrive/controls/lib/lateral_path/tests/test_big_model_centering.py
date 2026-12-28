@@ -139,3 +139,45 @@ def test_straight_centre_moves_without_a_step():
     prev = out
     seen.append(out)
   assert seen[int(b.HOLD_T / DT) - 2] == 0.0 and min(seen) == pytest.approx(-b.STRAIGHT_CAP) and seen[-1] == 0.0
+
+
+def test_outside_relief_gives_the_bias_back_in_proportion():
+  from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.big_model_centering import OutsideRelief
+  v = 46 * KPH
+  k = -2.3 / v ** 2                                                    # left curve: right = outside
+  biased = k * 0.89
+
+  def run(model, allowed=True, kk=k, bb=biased):
+    r, out = OutsideRelief(DT), bb
+    for _ in range(int(5.0 / DT)):
+      out = r.update(bb, kk, v, model, allowed)
+    return out
+
+  assert run(mv(1.7, 1.7)) == biased                                   # centred: nothing
+  assert run(mv(1.2, 2.2)) == biased                                   # inside: nothing
+  assert run(mv(1.85, 1.55)) == biased                                 # 0.15 m outside: within the deadband
+  assert run(mv(2.0, 1.4)) == pytest.approx(biased + 0.5 * (k - biased), rel=1e-3)   # 0.30 m outside: half
+  assert run(mv(2.2, 1.2)) == pytest.approx(k, rel=1e-3)               # 0.50 m outside: all of it, never past the model
+  assert run(mv(2.6, 0.8)) == pytest.approx(k, rel=1e-3)
+  assert run(mv(2.2, 1.2), allowed=False) == biased                    # driver steering / blinker
+  assert run(mv(2.2, 1.2, p_right=0.4)) == biased                      # outside line not trusted, no width remembered
+  assert run(mv(1.2, 2.2), kk=-k, bb=-biased) == pytest.approx(-k, rel=1e-3)         # right curve: left = outside
+  ks = -0.3 / v ** 2
+  assert run(mv(2.2, 1.2), kk=ks, bb=ks * 0.9) == ks * 0.9             # straight / gentle bend: nothing
+
+
+def test_outside_relief_uses_the_outside_line_with_a_remembered_width():
+  from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.big_model_centering import OutsideRelief
+  v = 46 * KPH
+  k = -2.3 / v ** 2
+  biased = k * 0.89
+  r = OutsideRelief(DT)
+  for _ in range(200):
+    r.update(biased, k, v, mv(1.7, 1.7), True)                         # both lines: width 3.4 remembered
+  out = biased
+  for _ in range(500):
+    out = r.update(biased, k, v, mv(2.4, 1.2, p_left=0.35), True)      # inside line lost, outside line 1.2 m: 0.5 m out
+  assert out == pytest.approx(k, rel=1e-3)
+  for _ in range(int(12.0 / DT)):
+    out = r.update(biased, k, v, mv(2.4, 1.2, p_left=0.35), True)      # the remembered width expires
+  assert out == pytest.approx(biased, rel=1e-3)
