@@ -85,7 +85,7 @@ class LongitudinalPlannerSP:
     """one more candidate for the planner's 'lowest wins' list: the drive-mode acceleration ceiling, and in eco the
     EV glide lift (ev_glide.py) on top"""
     cs, cc, cs_sp = sm['carState'], sm['carControl'], sm['carStateSP']
-    cap = self.accel_profile.update(cs_sp.driveModeValid, cs_sp.driveModeProfile, v_ego, cs_sp.engineOff)
+    cap = self.accel_profile.update(cs_sp.driveModeValid, cs_sp.driveModeProfile, v_ego, cs_sp.engineOff, sm['radarState'].leadOne)
     glide = self.ev_glide.update(
       cs_sp.driveModeValid and cs_sp.driveModeProfile == ECO, cc.longActive, cs.gasPressed or cs.brakePressed,
       cs.vEgo, cs.aEgo, cs.vCruise * CV.KPH_TO_MS, cs_sp.engineOff, cs_sp.engineRpm, cs_sp.hvSoc,

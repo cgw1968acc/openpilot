@@ -82,13 +82,13 @@ def test_launch_floor_follows_the_lead_and_fades_out():
   s = launched()
   assert s.floor(0.05, 0.0, lead(d=4.5, v=0.35), 1.5) == pytest.approx(0.7)                # a lead creeping off: its speed within T_MATCH
   assert s.floor(0.05, 1.0, lead(d=5.0, v=1.1), 1.5) == pytest.approx(ls.FLOOR_MIN * (1 - 1.0 / ls.FADE_V))  # nearly at its speed: the minimum
-  assert s.floor(0.05, 0.0, lead(d=5.0, v=2.0), 1.5) == pytest.approx(ls.FLOOR_MAX)        # a lead leaving briskly
-  assert s.floor(1.1, 0.0, lead(d=5.0, v=2.0), 1.5) == 1.1                                 # the plan asks more: untouched
+  assert s.floor(0.05, 0.0, lead(d=5.0, v=ls.BRISK_DV[0]), 1.5) == pytest.approx(ls.FLOOR_MAX)  # a lead leaving at an easy pace
+  assert s.floor(1.3, 0.0, lead(d=5.0, v=2.0), 1.5) == 1.3                                 # the plan asks more: untouched
   assert s.floor(0.05, 0.0, lead(d=5.0, v=2.0), 0.6) == pytest.approx(0.6)                 # never above the drive mode's ceiling
   assert s.floor(-0.3, 0.0, lead(d=5.0, v=2.0), 1.5) == -0.3                               # a braking plan is never lifted
-  half = s.floor(0.05, ls.FADE_V / 2, lead(d=8.0, v=6.0), 1.5)
+  half = s.floor(0.05, ls.FADE_V / 2, lead(d=8.0, v=ls.FADE_V / 2 + ls.BRISK_DV[0]), 1.5)
   assert half == pytest.approx(ls.FLOOR_MAX / 2)                                           # scaled out with speed
-  assert s.floor(0.05, ls.FADE_V, lead(d=12.0, v=8.0), 1.5) == 0.05 and s.t_floor is None  # over at 20 kph
+  assert s.floor(0.05, ls.FADE_V, lead(d=12.0, v=ls.FADE_V + ls.BRISK_DV[0]), 1.5) == 0.05 and s.t_floor is None  # over at 20 kph
 
 
 def test_launch_floor_ends_and_never_starts_by_itself():
@@ -183,3 +183,30 @@ def test_creep_up_gives_way():
   stand(s, 3.5); roll(s, 3.5, 4.6)
   assert s.update(True, 0.5, lead(d=4.4), -1.5) is True                # the rest of the plan brakes hard
   assert s.floor(-1.5, 0.5, lead(d=4.4), 1.5) == -1.5
+
+
+def test_launch_floor_grows_with_a_lead_that_leaves_briskly():
+  """owner 2026-12-28: quicker behind a lead that drives off quickly; a lead moving up slowly gets what it got"""
+  def started():
+    s = ls.LaunchStart(DT)
+    for _ in range(int(ls.T_ON / DT) + 1):
+      s.update(True, 0.0, lead(d=4.5, v=0.5), 0.05)
+    return s
+  lo, hi = ls.BRISK_DV
+  assert started().floor(0.05, 0.0, lead(d=5.0, v=lo), 1.9) == pytest.approx(ls.FLOOR_MAX)              # as before up to here
+  assert started().floor(0.05, 0.0, lead(d=6.0, v=hi), 1.9) == pytest.approx(ls.FLOOR_MAX_BRISK)        # the most it asks
+  assert started().floor(0.05, 0.0, lead(d=6.0, v=hi + 3.0), 1.9) == pytest.approx(ls.FLOOR_MAX_BRISK)
+  mid = started().floor(0.05, 0.0, lead(d=6.0, v=(lo + hi) / 2), 1.9)
+  assert mid == pytest.approx((ls.FLOOR_MAX + ls.FLOOR_MAX_BRISK) / 2)                                 # in between: in proportion
+  assert started().floor(0.05, 0.0, lead(d=6.0, v=hi), 0.9) == pytest.approx(0.9)                       # never above the drive mode's ceiling
+  assert started().floor(-0.2, 0.0, lead(d=6.0, v=hi), 1.9) == -0.2                                     # a braking plan is never lifted
+  # between 20 and 30 km/h it still acts behind a brisk lead, and it is over at 30
+  v = 25.0 / 3.6
+  assert started().floor(0.05, v, lead(d=12.0, v=v + hi), 1.9) == pytest.approx(ls.FLOOR_MAX_BRISK * (1 - v / ls.FADE_V_BRISK))
+  s = started()
+  assert s.floor(0.05, v, lead(d=12.0, v=v + lo), 1.9) == 0.05 and s.t_floor is None                    # an ordinary lead: over at 20 as before
+  s = started()
+  assert s.floor(0.05, ls.FADE_V_BRISK, lead(d=15.0, v=ls.FADE_V_BRISK + hi), 1.9) == 0.05 and s.t_floor is None
+  # the lead brakes while we are still below it: we are faster -> done at once
+  s = started()
+  assert s.floor(0.3, 3.0, lead(d=8.0, v=2.0, v_rel=-1.0), 1.9) == 0.3 and s.t_floor is None

@@ -6,6 +6,7 @@
 import pytest
 
 from openpilot.sunnypilot.selfdrive.controls.lib.accel_profile import AccelProfile, ECO, NORMAL, SPORT, RATE, max_accel
+from openpilot.sunnypilot.selfdrive.controls.lib import accel_profile as apm
 
 DT = 0.05
 
@@ -59,3 +60,45 @@ def test_eco_engine_off_line_only_in_eco_and_moves_at_rate():
   assert outs[-1] == pytest.approx(max_accel(ECO, v))
   outs = [ap.update(True, ECO, v, True) for _ in range(10)]    # and back down the same way
   assert outs[0] == pytest.approx(max_accel(ECO, v) - RATE * 0.05, abs=1e-3) and outs[-1] == pytest.approx(0.16, abs=1e-3)
+
+
+class Lead:
+  def __init__(self, v, d=10.0, present=True):
+    self.vLead, self.dRel, self.present = v, d, present
+
+
+def settle(p, n, *args):
+  for _ in range(n):
+    out = p.update(*args)
+  return out
+
+
+def test_eco_behind_a_lead_that_leaves_goes_to_the_normal_line():
+  """owner 2026-12-28: in eco, a lead that drives off quickly -> the standard acceleration mode"""
+  lo, hi = apm.LEAD_AWAY_DV_BP
+  for v in (0., 5., 8.33, 11.1, 16.):
+    for engine_off in (False, True):
+      eco = max_accel(apm.ECO_ENGINE_OFF if engine_off else ECO, v)
+      p = AccelProfile(DT, 2.0)
+      assert p.update(True, ECO, v, engine_off, Lead(v + lo)) == pytest.approx(eco)                     # hardly faster: the eco line
+      assert settle(p, 200, True, ECO, v, engine_off, Lead(v + hi)) == pytest.approx(max(max_accel(NORMAL, v), eco))
+      assert settle(p, 200, True, ECO, v, engine_off, Lead(v + hi + 5.0)) == pytest.approx(max(max_accel(NORMAL, v), eco))  # never above normal
+      mid = settle(AccelProfile(DT, 2.0), 200, True, ECO, v, engine_off, Lead(v + (lo + hi) / 2))
+      assert mid == pytest.approx(eco + 0.5 * max(0.0, max_accel(NORMAL, v) - eco))                    # in proportion
+
+
+def test_the_lift_builds_and_goes_at_its_rates_and_only_in_eco():
+  v, hi = 8.33, apm.LEAD_AWAY_DV_BP[1]
+  p = AccelProfile(DT, 2.0)
+  eco = p.update(True, ECO, v, False, None)
+  a = p.update(True, ECO, v, False, Lead(v + hi))
+  assert a == pytest.approx(eco + apm.LEAD_AWAY_RISE * DT)                                              # no step
+  top = settle(p, 200, True, ECO, v, False, Lead(v + hi))
+  assert p.update(True, ECO, v, False, Lead(v)) == pytest.approx(top - apm.LEAD_AWAY_FALL * DT)         # the lead no longer faster
+  assert settle(p, 200, True, ECO, v, False, Lead(v)) == pytest.approx(eco)
+  for end in (None, Lead(v + hi, present=False), Lead(v + hi, d=apm.LEAD_AWAY_D_MAX + 1)):              # no lead / far away: eco
+    assert settle(AccelProfile(DT, 2.0), 200, True, ECO, v, False, end) == pytest.approx(eco)
+  for mode in (NORMAL, SPORT):                                                                         # the other modes: untouched
+    assert settle(AccelProfile(DT, 2.0), 200, True, mode, v, False, Lead(v + hi)) == pytest.approx(max_accel(mode, v))
+  assert settle(AccelProfile(DT, 2.0), 200, True, ECO, 22.3, False, Lead(22.3 + hi)) == pytest.approx(max_accel(ECO, 22.3))  # above 80 km/h: eco
+  assert AccelProfile(DT, 2.0).update(False, ECO, v, False, Lead(v + hi)) == 2.0                       # no valid switch reading: no ceiling
