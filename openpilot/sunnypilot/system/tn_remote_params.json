@@ -1,5 +1,5 @@
 {
-  "note": "Corolla Cross / comma four (owner's device). Applied once per change of this file, see tn_remote_params.py.",
+  "note": "Corolla Cross / comma four (owner's device). Applied once per change of this file, see tn_remote_params.py. 2026-12-28: pushed again so the short-press increment switch is written back.",
   "params": {
     "CustomAccIncrementsEnabled": true,
     "CustomAccShortPressIncrement": 5,
