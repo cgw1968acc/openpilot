@@ -201,7 +201,7 @@ class ControlsExt(ModelStateBase):
         self.stop_end.take_over(self.creep_cmd)  # standing: its last value is kept, then built to the holding force
       self.creep_cmd = None
     if long_active and not CS.gasPressed and not CS.standstill:
-      accel = mid_brake_add(accel, CS.vEgo)  # +0.08 brake between 24 and 40 kph, +0.13 at 20 kph, +0.02 from 12 kph down
+      accel = mid_brake_add(accel, CS.vEgo)  # a little more brake 40 -> 5 kph, most where the car gives least (13 - 9 kph)
       accel = self.end_gap_trim.update(accel, CS.vEgo, gap, lead.vLead if lead.present else 0.0)  # 15-5 kph: to the stop distance
       glide = self.glide_in.update(accel, CS.vEgo, gap, lead.vLead if lead.present else 0.0)  # a stop that would end far rolls on
       if glide is not None:

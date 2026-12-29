@@ -5,6 +5,7 @@
 # Part of a sunnypilot-based project, distributed under the sunnypilot license (see LICENSE.md and NOTICE).
 from itertools import pairwise
 
+import numpy as np
 import pytest
 
 import openpilot.sunnypilot.selfdrive.controls.lib.stop_end as se
@@ -262,9 +263,8 @@ def test_a_little_more_brake_at_medium_speed_and_0_05_more_again_from_20_kph_dow
   assert m(-1.2, 45.0 * KPH) == pytest.approx(-1.24)              # fading in from 50 kph
   assert m(-1.2, 20.0 * KPH) == pytest.approx(-1.33)              # owner 2026-12-29: 0.05 more from 20 kph down
   assert m(-1.2, 22.0 * KPH) == pytest.approx(-1.305)             # ... reached over 24 -> 20 kph
-  assert m(-1.2, 16.0 * KPH) == pytest.approx(-1.275)             # one line from +0.13 at 20 kph ...
-  for v in (0.0, 0.5, 3.0, 4.9, 5.0, 8.0, 12.0):
-    assert m(-1.2, v * KPH) == pytest.approx(-1.22)               # ... to +0.02 from 12 kph down, kept to the stop
+  for v in (0.0, 0.5, 3.0, 4.9, 5.0):
+    assert m(-1.2, v * KPH) == pytest.approx(-1.22)               # +0.02 from 5 kph down, kept to the stop
     assert m(-0.25, v * KPH) == pytest.approx(-0.26)              # a light brake: half of it
   for v in (50.0, 80.0):
     assert m(-1.2, v * KPH) == -1.2                               # nothing fast
@@ -272,14 +272,26 @@ def test_a_little_more_brake_at_medium_speed_and_0_05_more_again_from_20_kph_dow
     for v in (3.0, 10.0, 30.0):
       assert m(a, v * KPH) == a                                   # coasting / accelerating: untouched
   assert m(-0.25, 30 * KPH) == pytest.approx(-0.29)               # a light brake gets half
+
+
+def test_where_the_cross_gives_least_of_the_brake_the_command_is_15_percent_firmer():
+  m = stop_end.mid_brake_add    # owner 2026-12-29: "the middle at most 20 - 30 % more, so the end needs no firm press"
+  for v in (9.0, 10.0, 12.0, 13.0):
+    assert m(-1.0, v * KPH) == pytest.approx(-1.0 * 1.15 - np.interp(v, [12.0, 20.0], [0.02, 0.13]))
+  assert m(-1.2, 12.0 * KPH) == pytest.approx(-1.40)
+  assert m(-1.2, 16.0 * KPH) == pytest.approx(-1.38075)           # fading in from 20 kph
+  assert m(-1.2, 7.0 * KPH) == pytest.approx(-1.2 * 1.075 - 0.02)  # and out again towards 5 kph
+  assert m(-0.25, 10.0 * KPH) == pytest.approx(-0.25 * 1.075 - 0.01)   # a light brake: half of both
   for a in (-0.2, -0.6, -1.2, -2.5):
     for v in range(0, 130):
-      assert a - 0.13 - 1e-9 <= m(a, v * KPH) <= a + 1e-9         # never lighter, never more than 0.13 firmer
+      assert a * 1.15 - 0.13 - 1e-9 <= m(a, v * KPH) <= a + 1e-9  # never lighter than asked, never more than this firmer
       assert m(a, v * KPH) < -0.10                                # and a brake stays a brake
+    for v in (0.0, 2.0, 5.0, 20.0, 30.0):
+      assert m(a, v * KPH) == pytest.approx(a - np.interp(v, [12.0, 20.0, 24.0], [0.02, 0.13, 0.08]) * min(1.0, (-0.10 - a) / 0.30))  # none of it there
   xs = [m(-1.0, v * KPH) for v in [x / 10 for x in range(600, -1, -1)]]
-  assert max(abs(a - b) for a, b in zip(xs, xs[1:], strict=False)) < 0.004   # no step on the way down
-  low = [m(-1.0, v * KPH) for v in [x / 10 for x in range(200, -1, -1)]]
-  assert all(b >= a - 1e-12 for a, b in zip(low, low[1:], strict=False))     # below 20 kph it only ever eases: nothing comes back
+  assert max(abs(a - b) for a, b in zip(xs, xs[1:], strict=False)) < 0.005   # no step on the way down
+  low = [m(-1.0, v * KPH) for v in [x / 10 for x in range(90, -1, -1)]]
+  assert all(b >= a - 1e-12 for a, b in zip(low, low[1:], strict=False))     # from 9 kph down it only ever eases: nothing comes back
 
 
 def test_a_stop_already_inside_the_last_moments_goes_straight_to_the_end_value():

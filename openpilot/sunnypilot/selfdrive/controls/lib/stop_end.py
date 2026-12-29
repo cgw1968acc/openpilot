@@ -394,13 +394,27 @@ MID_V_BP = [12.0 / 3.6, 20.0 / 3.6, 24.0 / 3.6, 40.0 / 3.6, 50.0 / 3.6]         
 MID_V_D = [LOW_MORE - LOW_EASE, MID_ADD + LOW_MORE, MID_ADD, MID_ADD, 0.0]     # m/s^2 of brake added
 MID_A_NONE = -0.10           # m/s^2
 MID_A_FULL = -0.40           # m/s^2
+# Owner 2026-12-29, an hour later on eb575559 (route 000000ac): "now it feels as if the firmer press only comes at
+# about 3 kph." The command is not doing that - on his two stops (13:50:33, 13:52:01) it stays at -0.96 .. -1.05 from
+# 12 to 4 kph - the car is: it gave -0.70 .. -0.73 at 10 kph and -1.02 .. -1.16 at 4 kph. What the Cross gives of the
+# sent brake (5 routes 000000a7 .. ac, sent <= -0.7, median): 1.05 - 1.09 above 25 kph, 0.99 at 20 - 25, 0.89 at
+# 17 - 20, 0.83 at 14 - 17, 0.73 - 0.75 at 8 - 14, 0.85 at 6 - 8, 0.94 at 5 - 6, 1.05 at 2 - 5. Offered 60 % of that
+# gap he answered: "60 % may be too much; the middle should get at most 20 - 30 % more force so that the end does not
+# need the firm press." So where the car gives least the command is made LOW_GIVE (15 %) firmer, shaped like the gap:
+# nothing at 20 kph, all of it at 13 - 9 kph, nothing again from 5 kph down (there the car gives what is sent, and
+# StopEndHold holds the command it gets at 5 kph). Asking more at 13 - 9 kph and taking it away towards 5 kph is what
+# keeps the car's own decel level; it is not an ease of the stop.
+LOW_GIVE = 0.15              # share of the command added at 13 - 9 kph
+LOW_GIVE_BP = [5.0 / 3.6, 7.0 / 3.6, 9.0 / 3.6, 13.0 / 3.6, 17.0 / 3.6, 20.0 / 3.6]   # m/s
+LOW_GIVE_V = [0.0, 0.5, 1.0, 1.0, 0.45, 0.0]
 
 
 def mid_brake_add(accel: float, v_ego: float) -> float:
   if accel >= MID_A_NONE or v_ego >= MID_V_BP[-1]:
     return accel
   w_a = min(1.0, (MID_A_NONE - accel) / (MID_A_NONE - MID_A_FULL))
-  return accel - float(np.interp(v_ego, MID_V_BP, MID_V_D)) * w_a
+  give = LOW_GIVE * float(np.interp(v_ego, LOW_GIVE_BP, LOW_GIVE_V)) * w_a
+  return accel * (1.0 + give) - float(np.interp(v_ego, MID_V_BP, MID_V_D)) * w_a
 
 
 # ---- the end of a stop trimmed to the distance (owner 2026-12-25) ----
