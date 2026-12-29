@@ -452,14 +452,32 @@ def mid_brake_add(accel: float, v_ego: float) -> float:
 # TRIM_GAP is where the estimate aims, not the stop gap: the stop end below 5 kph (hold, release) adds to it.
 TRIM_V_ON = 15.0 / 3.6       # m/s: nothing above
 TRIM_V_FULL = 11.0 / 3.6     # m/s: all of it from here down
-TRIM_GAP = 3.7               # m
+TRIM_GAP = 3.4               # m (3.7 until 2026-12-29: with one share of 0.90 the stops ended 0.2 - 0.3 m short of the aim)
 TRIM_EASE = 0.15             # m/s^2 lighter at most
 TRIM_ADD = 0.10              # m/s^2 firmer at most
 TRIM_RATE = 0.25             # m/s^3
 TRIM_DB = 0.25               # m: a stop that already ends this near the aim is left alone
 TRIM_FLOOR = -0.60           # m/s^2: an ease never goes lighter than this
 TRIM_LEAD_A = 1.5            # m/s^2 the lead is taken to brake with from its present speed
-TRIM_PLANT = 0.90            # share of the command the car really gives
+TRIM_PLANT = 0.90            # share of the command the car really gives (GlideIn; the trim used it until 2026-12-29)
+# 2026-12-29: what the Cross gives of the sent brake is not one number (5 routes 000000a7 .. ac, see mid_brake_add):
+# 0.74 - 0.75 at 9 - 13 kph, 0.85 at 7, 0.94 at 5.5, 1.05 below 5. With 0.90 the trim took the car at 10 kph for
+# stronger than it is: on the stops of 13:50 and 19:42 it eased the command there (-0.96 .. -0.98, the car gave -0.73 ..
+# -0.78), found itself short of brake and had to add from 8 kph down - the "firm press at the end" the owner felt, and
+# it also took back the 15 percent mid_brake_add had just added. Now:
+#   a_need  uses the share at the present speed (the command that gives the level decel to the aim NOW);
+#   the dead band's "where does the given command end" uses the share averaged over the rest of the stop.
+TRIM_PLANT_BP = [5.0 / 3.6, 5.5 / 3.6, 7.0 / 3.6, 9.0 / 3.6, 13.0 / 3.6, 15.5 / 3.6]   # m/s
+TRIM_PLANT_V = [1.05, 0.94, 0.85, 0.75, 0.74, 0.83]
+TRIM_PLANT_AHEAD_V = [1.05, 1.04, 0.98, 0.90, 0.81, 0.80]   # v^2 / 2 over the distance a level command takes from there
+
+
+def trim_plant(v_ego: float) -> float:
+  return float(np.interp(v_ego, TRIM_PLANT_BP, TRIM_PLANT_V))
+
+
+def trim_plant_ahead(v_ego: float) -> float:
+  return float(np.interp(v_ego, TRIM_PLANT_BP, TRIM_PLANT_AHEAD_V))
 TRIM_A_NONE = -0.10          # m/s^2: a lighter command (coasting, a touch of brake) is not a stop
 
 
@@ -474,9 +492,9 @@ class EndGapTrim:
     if lead_gap is not None and v_ego > V_START:
       w = float(np.interp(v_ego, [TRIM_V_FULL, TRIM_V_ON], [1.0, 0.0]))
       room = lead_gap + max(v_lead, 0.0) ** 2 / (2.0 * TRIM_LEAD_A) - TRIM_GAP
-      a_need = -v_ego ** 2 / (2.0 * max(room, 0.3)) / TRIM_PLANT
+      a_need = -v_ego ** 2 / (2.0 * max(room, 0.3)) / trim_plant(v_ego)
       target = float(np.clip(a_need - accel, -TRIM_ADD * w, TRIM_EASE * w))
-      if abs(room - v_ego ** 2 / (2.0 * max(-accel * TRIM_PLANT, 0.2))) < TRIM_DB:
+      if abs(room - v_ego ** 2 / (2.0 * max(-accel * trim_plant_ahead(v_ego), 0.2))) < TRIM_DB:
         target = self.e if abs(self.e) >= 1e-3 else 0.0  # already ends near the aim: what was given stays
       self.e += float(np.clip(target - self.e, -TRIM_RATE * DT_CTRL, TRIM_RATE * DT_CTRL))
     if self.e > 0.0:
@@ -527,6 +545,14 @@ GLIDE_ROLL_K = 0.6           # 1/s
 GLIDE_V_END = 2.0 / 3.6      # m/s
 GLIDE_END_T = 2.5            # s below GLIDE_V_END before anything is added
 GLIDE_END_RATE = 0.3         # m/s^3
+# Owner 2026-12-29, one bookmark at 21:52:26 (route 000000b0): "a small jolt at the stop." A light stop behind a slow
+# lead; GlideIn had the command at -0.31 at 4 kph and -0.19 from 2 kph (the planner asked -0.4 .. -0.5). At -0.19 the
+# hybrid's creep nearly holds the brake off: the car dragged from 1.5 to 0.7 kph for 1.3 s, its decel fading from
+# -0.29 to -0.11, and was then caught by the brake within 0.2 s. A_END's own note says -0.34 rolled on - the glide
+# could go lighter than that. Now the approach to the stop point is never eased past GLIDE_FLOOR (the walking-pace
+# roll while the point is still far is not an approach and stays as it is). It is a limit to the ease only: the
+# command is still never firmer than the one given. Such a stop ends 0.2 - 0.3 m farther; smooth outranks distance.
+GLIDE_FLOOR = -0.36          # m/s^2: the lightest command of the approach
 
 
 class GlideIn:
@@ -562,7 +588,7 @@ class GlideIn:
         self.out = max(min(self.out, A_END), self.out - GLIDE_END_RATE * DT_CTRL)
       return self.out
     self.end_t = 0.0
-    need = -v_ego ** 2 / (2.0 * max(room, 0.3)) / TRIM_PLANT
+    need = min(-v_ego ** 2 / (2.0 * max(room, 0.3)) / TRIM_PLANT, GLIDE_FLOOR)
     if v_ego < GLIDE_V_ROLL and room > GLIDE_ROLL_ROOM:
       need = min(GLIDE_ROLL_A, GLIDE_ROLL_K * (GLIDE_V_ROLL - v_ego))  # far yet: keep rolling at walking pace
     if need < accel - GLIDE_BACK:  # the given command has to be firmer: back to it

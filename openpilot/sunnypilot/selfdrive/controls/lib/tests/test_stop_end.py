@@ -359,7 +359,7 @@ def test_trim_adds_a_little_when_the_stop_would_end_close_and_never_more():
 def test_trim_leaves_a_stop_that_already_ends_at_the_aim_alone():
   t = stop_end.EndGapTrim()
   v, a = 10.0 * KPH, -1.0
-  gap = stop_end.TRIM_GAP + v * v / (2 * 0.9)                    # exactly at the aim
+  gap = stop_end.TRIM_GAP + v * v / (2 * stop_end.trim_plant_ahead(v))   # exactly at the aim
   assert trim_run(t, a, 10.0, gap, n=100) == a
   assert trim_run(t, a, 10.0, gap + 0.2, n=100) == a and trim_run(t, a, 10.0, gap - 0.2, n=100) == a   # inside the dead band
 
@@ -416,7 +416,37 @@ def test_glide_takes_a_far_stop_after_a_moment_and_eases_at_its_rate():
   for _ in range(300):
     out = g.update(-1.1, 6.7 * KPH, 9.9, 0.0)
   v = 6.7 * KPH
-  assert out == pytest.approx(-v ** 2 / (2 * (9.9 - 3.5 - 0.3 * v)) / 0.9, abs=0.01)   # what stands the car at 3.5 m
+  assert -v ** 2 / (2 * (9.9 - 3.5 - 0.3 * v)) / 0.9 == pytest.approx(-0.33, abs=0.01)   # what stands the car at 3.5 m ...
+  assert out == pytest.approx(stop_end.GLIDE_FLOOR)                                      # ... is lighter than the floor
+  g = GlideIn()
+  glide_arm(g)
+  for _ in range(400):
+    out = g.update(-1.1, 6.7 * KPH, 8.0, 0.0)
+  assert out == pytest.approx(-v ** 2 / (2 * (8.0 - 3.5 - 0.3 * v)) / 0.9, abs=0.01) and out < stop_end.GLIDE_FLOOR
+
+
+def test_glide_never_eases_the_approach_past_its_floor_and_never_firms_a_lighter_command():
+  g = GlideIn()   # owner 2026-12-29 21:52: the glide held -0.19 from 2 kph, the car dragged on and was caught
+  glide_arm(g)
+  out = None
+  for v_kph, gap in ((6.0, 9.0), (5.0, 8.0), (4.0, 6.3), (3.4, 5.4), (2.8, 5.2), (2.3, 4.8), (1.7, 4.4), (1.0, 4.2)):
+    for _ in range(40):
+      out = g.update(-0.5, v_kph * KPH, gap, 0.0)
+      assert -0.5 - 1e-9 <= out <= stop_end.GLIDE_FLOOR + 1e-9
+  assert out == pytest.approx(stop_end.GLIDE_FLOOR)       # kept to the stop
+  g = GlideIn()
+  g.armed, g.out = True, -0.30
+  assert g.update(-0.30, 4.0 * KPH, 6.3, 0.0) == pytest.approx(-0.30)   # a given command lighter than the floor stays
+
+
+def test_trim_knows_that_the_cross_gives_least_of_the_brake_at_9_to_13_kph():
+  assert stop_end.trim_plant(10.0 * KPH) == pytest.approx(0.7475) and stop_end.trim_plant(4.0 * KPH) == pytest.approx(1.05)
+  assert stop_end.trim_plant(20.0 * KPH) == pytest.approx(0.83) and stop_end.trim_plant_ahead(13.0 * KPH) == pytest.approx(0.81)
+  t = stop_end.EndGapTrim()   # 13:50:33 on 2026-12-29: 9.9 kph, 8.2 m behind a standing lead, -1.03 asked, the car gave -0.73
+  v = 9.9 * KPH
+  need = -v * v / (2 * (8.2 - stop_end.TRIM_GAP)) / stop_end.trim_plant(v)
+  assert need == pytest.approx(-1.05, abs=0.01)   # a little firmer than asked; one share of 0.90 said -0.87 and eased
+  assert trim_run(t, -1.03, 9.9, 8.2, n=300) == pytest.approx(need, abs=0.01)
 
 
 def test_glide_is_never_firmer_than_the_given_command_and_goes_back_when_more_is_needed():
