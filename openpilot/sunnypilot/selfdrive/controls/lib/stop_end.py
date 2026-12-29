@@ -379,10 +379,19 @@ class CreepStop:
 #                 brakes less than the planner). It is not taken back at any speed - that would be a force rising
 #                 before the stop - so the command StopEndHold holds from 5 kph is 0.03 lighter too.
 # Both scale with the size of the brake as before (nothing on a command lighter than MID_A_NONE).
+# Owner 2026-12-29, after the stop of 13:41 on 871d0050 (route 000000ab, behind a lead from 63 kph, "already quite
+# good"): "but getting firmer only in the last 5 kph is still not ideal: 20 - 5 kph needs 0.05 more, then I test
+# again." That stop: the command went -1.49 at 20 kph -> -0.86 at 11 kph (the car gave -0.65) and then back to -1.06
+# at 5.6 kph (the car gave -1.3). So LOW_MORE is added to the whole line from 20 kph down:
+#   24 -> 20 kph  +0.08 -> +0.13 (above 24 kph nothing changes)
+#   20 -> 12 kph  one straight line from +0.13 to +0.02
+#   below 12 kph  +0.02 - no longer lighter than the planner. Kept to the stop like the ease before it (taking it back
+#                 below 5 kph would be a step in the command StopEndHold holds).
 MID_ADD = 0.08               # m/s^2 more between 20 and 40 kph
-LOW_EASE = 0.03              # m/s^2 less from 12 kph down
-MID_V_BP = [12.0 / 3.6, 20.0 / 3.6, 40.0 / 3.6, 50.0 / 3.6]   # m/s
-MID_V_D = [-LOW_EASE, MID_ADD, MID_ADD, 0.0]                  # m/s^2 of brake added (negative = taken off)
+LOW_EASE = 0.03              # m/s^2 less from 12 kph down (2026-12-25) ...
+LOW_MORE = 0.05              # m/s^2 ... and this much more again from 20 kph down (2026-12-29)
+MID_V_BP = [12.0 / 3.6, 20.0 / 3.6, 24.0 / 3.6, 40.0 / 3.6, 50.0 / 3.6]         # m/s
+MID_V_D = [LOW_MORE - LOW_EASE, MID_ADD + LOW_MORE, MID_ADD, MID_ADD, 0.0]     # m/s^2 of brake added
 MID_A_NONE = -0.10           # m/s^2
 MID_A_FULL = -0.40           # m/s^2
 
