@@ -294,6 +294,17 @@ def test_where_the_cross_gives_least_of_the_brake_the_command_is_15_percent_firm
   assert all(b >= a - 1e-12 for a, b in zip(low, low[1:], strict=False))     # from 9 kph down it only ever eases: nothing comes back
 
 
+def test_held_command_is_eased_by_a_tenth_below_5_kph():
+  assert stop_end.EASE_FRAC == pytest.approx(0.10)                # owner 2026-12-29: "eased by the smallest amount"
+  h = StopEndHold()
+  o = [run(h, -0.8, 4.9 * KPH, a_ego=-0.1) for _ in range(100)]   # far from standing: no release yet
+  assert o[0] == pytest.approx(-0.8 + stop_end.EASE_RATE * DT_CTRL)
+  assert all(0.0 <= b - a <= stop_end.EASE_RATE * DT_CTRL + 1e-9 for a, b in zip(o, o[1:], strict=False))   # only ever lighter
+  assert o[-1] == pytest.approx(-0.72)
+  h = StopEndHold()
+  assert [run(h, -0.42, 4.9 * KPH, a_ego=-0.1) for _ in range(100)][-1] == pytest.approx(A_END)   # never past the end value
+
+
 def test_a_stop_already_inside_the_last_moments_goes_straight_to_the_end_value():
   h = StopEndHold()   # comes below 5 kph so hard that it stands within REL_LEAD_T: no first step, one release
   o = [run(h, -3.0, 4.9 * KPH, a_ego=-3.0) for _ in range(int(REL_T / DT_CTRL) + 2)]

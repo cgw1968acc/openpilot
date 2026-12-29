@@ -156,7 +156,13 @@ REL1_A_NONE = -1.2           # m/s^2: a held command this firm or firmer has no 
 REL1_A_FULL = -1.0           # m/s^2: all of it from here on lighter
 REL_MIN_DECEL = 0.3          # m/s^2: floor for the deceleration used in the time-to-stand estimate
 REL_LEAD_T_FIRM = 0.50       # s, the same for a firm hold (REL1_A_NONE or firmer): its brake lets go sooner, see the 12-28 note
-EASE_FRAC = 0.0              # share of the held command taken off below 5 kph: 0.08 was driven and bought nothing
+# Owner 2026-12-29 evening, on 0acb5548 (route 000000ae): "a little better, but below 5 kph the force should be eased
+# by the smallest amount - it still feels pressed a little too hard." Stop of 19:42:12: held command -0.77 .. -0.68,
+# the car gave -0.82 .. -0.94 at 8 - 5 kph and -1.02 .. -1.06 at 4 - 3 kph. Over five routes the Cross gives 0.94 of
+# the sent brake at 5 - 6 kph and 1.05 at 2 - 5 kph, so a level command is about 11 % more decel below 5 kph. The ease
+# (removed on 2026-12-18 after one firm stop where the brake did not follow it) is back at that size; the release
+# timing that went wrong that day has been reworked since (REL_LEAD_T by the car's own decel, two parts).
+EASE_FRAC = 0.10             # share of the held command taken off below 5 kph
 EASE_RATE = 0.4              # m/s^3
 
 
