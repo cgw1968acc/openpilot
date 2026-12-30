@@ -60,6 +60,71 @@ LONG_MINUS_ZERO_BELOW_KPH = 60.       # the set number: a long press of - goes t
 SHORT_MINUS_ZERO_FROM_DIAL_KPH = 30.  # the set number: one short - from here or below goes straight to 0
 
 
+# Rapid taps (owner 2026-12-30: "can quick repeated presses, 3-4 a second, be made to work?"). The stalk bits in CLUTCH
+# (0x361) are stretched by the car: a tap is never shorter than 0.447 s on the bus (5,336 presses, routes 09-15..12-28),
+# so taps less than about half a second apart arrive as ONE long assertion. Two taps then counted as one press, and
+# three or more ran past the long-press threshold and did nothing at all (41 of 45 on the tncr branches) - or, with -
+# at a set number of 60 or below, went to 0 as a "long press". The PCM, however, does see every tap: its own number
+# steps by 1 per tap (209 merged bursts: steps down to 0.16 s apart, median 0.38 s, none missed), 0.3-0.45 s before
+# the stretched bit drops. A real hold looks different: one step of 1 at ~0.12 s, then the PCM lines its number up
+# on the next multiple of 5 and goes on in steps of 5 every 0.73 s.
+# So while + or - is asserted the steps of the cluster number are counted:
+#   - a step of 1 (2 where the cluster scale skips a number) in the press direction is a tap;
+#   - a step of 3 or more, or one against the press direction, is the PCM's long press: counting stops;
+#   - a later step that lands ON a multiple of 5 could be a tap or the PCM lining up for its long press. It waits:
+#     another tap step or the release confirms it, a long-press step discards it.
+# The first tap is left to the release exactly as before, so a single short press and a long press are unchanged;
+# from the second tap on each one moves the target at once.
+TAP_STEP_MAX = 2      # cluster units: the largest step that is still one tap
+TAP_GRID = 5          # the PCM's long press lines its number up on multiples of this
+
+
+class PcmTapCounter:
+  def __init__(self) -> None:
+    self.button: int | None = None
+    self.dial = 0
+    self.taps = 0        # confirmed taps of this press
+    self.pending = 0     # a step that may be the PCM lining up for a long press
+    self.long = False    # the PCM is in its long press
+    self.applied = 0     # taps already put on the target
+
+  def start(self, button: int, dial: int) -> None:
+    self.button, self.dial, self.taps, self.pending, self.long, self.applied = button, dial, 0, 0, False, 0
+
+  def stop(self) -> None:
+    self.button = None
+
+  def update(self, dial: int, sign: int) -> None:
+    step = (dial - self.dial) * sign
+    self.dial = dial
+    if step == 0 or self.long:
+      return
+    if step < 0 or step > TAP_STEP_MAX:
+      self.long, self.pending = True, 0
+      return
+    self.taps += self.pending
+    self.pending = 0
+    if self.taps >= 1 and dial % TAP_GRID == 0:
+      self.pending = 1
+    else:
+      self.taps += 1
+
+  def release(self) -> None:
+    if not self.long:
+      self.taps += self.pending
+    self.pending = 0
+
+  @property
+  def burst(self) -> bool:
+    """two or more taps in this press (counting one that still waits), and no long press"""
+    return self.button is not None and not self.long and self.taps + self.pending >= 2
+
+  @property
+  def due(self) -> int:
+    """taps that may be put on the target now: none until there are two"""
+    return max(0, (self.taps if self.taps >= 2 else 0) - self.applied)
+
+
 def toyota_dial_from_canonical(kph: float) -> float:
   if kph <= 0.0:
     return 0.0  # the stop target (set speed 0) shows 0
@@ -119,6 +184,7 @@ class VCruiseHelperSP:
     self._toyota_last_press: tuple[int | None, int] = (None, -10**9)
     self._toyota_engaged_prev = False
     self._toyota_engaged_by_set = True
+    self._toyota_taps = PcmTapCounter()
 
   def read_custom_set_speed_params(self) -> None:
     self.custom_acc_enabled = self.params.get_bool("CustomAccIncrementsEnabled")
@@ -286,6 +352,8 @@ class VCruiseHelperSP:
       return
     if not self.button_change_states[ButtonType.decelCruise]["enabled"]:
       return
+    if self._toyota_taps.button == ButtonType.decelCruise and self._toyota_taps.burst:
+      return  # quick taps that arrived as one long assertion, not a long press (PcmTapCounter)
     if self.v_cruise_cluster_kph > LONG_MINUS_ZERO_BELOW_KPH + 0.05:
       return  # set number above 60: a long press only moves the PCM's number, as before
     delta_kph = 0. - self.v_cruise_cluster_kph
@@ -301,9 +369,7 @@ class VCruiseHelperSP:
     Returns True when it handled the presses (Toyota software set speed), False to let stock handle them."""
     if not self.software_pcm_cruise_speed:
       return False
-    # stock cruise.py imports this module, so its button tables are imported here, at call time
-    from openpilot.selfdrive.car.cruise import CRUISE_INTERVAL_SIGN, CRUISE_NEAREST_FUNC, IMPERIAL_INCREMENT
-    base = 1. if is_metric else IMPERIAL_INCREMENT
+    self._count_pcm_taps_sp(CS, is_metric)
     self.long_minus_to_zero_sp(CS, is_metric)
     for b in CS.buttonEvents:
       if b.type.raw not in self.button_timers or b.pressed:
@@ -311,6 +377,14 @@ class VCruiseHelperSP:
       hold = self.button_timers[b.type.raw]
       if hold <= 0:
         continue  # spurious
+      taps = self._toyota_taps
+      if taps.button == b.type.raw:
+        taps.release()
+        self._apply_due_taps_sp(CS, is_metric)
+        handled = taps.applied > 0
+        taps.stop()
+        if handled:
+          continue  # a burst of taps: each one was applied as the PCM counted it
       st = self.button_change_states[b.type.raw]
       if b.type.raw == ButtonType.accelCruise and self.v_cruise_kph == 0 and st["enabled"]:
         # set speed 0 (stopping or stopped): RES / +, short or long, goes back up to the ceiling (dpcr, road 11-06
@@ -319,26 +393,61 @@ class VCruiseHelperSP:
         continue
       if hold > self.cruise_long_press_frames:
         continue  # a long press of + only moves the PCM ceiling; a long press of - went to 0 while held
-      if b.type.raw == ButtonType.accelCruise and (st["standstill"] or CS.cruiseState.standstill):
-        continue
-      if not st["enabled"]:
-        continue
-      if self.update_speed_limit_assist_pre_active_confirmed(b.type.raw):
-        continue
-
-      round_to_nearest, delta = VCruiseHelperSP.update_v_cruise_delta(self, False, base)
-      ref = self.v_cruise_cluster_kph
-      if round_to_nearest and ref % delta != 0:  # snap the displayed number onto the increment grid
-        ref_new = CRUISE_NEAREST_FUNC[b.type.raw](ref / delta) * delta
-      else:
-        ref_new = ref + delta * CRUISE_INTERVAL_SIGN[b.type.raw]
-      to_zero = b.type.raw == ButtonType.decelCruise and ref <= SHORT_MINUS_ZERO_FROM_DIAL_KPH + 0.05
-      if to_zero:
-        ref_new = 0.  # set number 30 or below: one short - goes straight to the stop target (dpcr 2026-11-07)
-      delta_kph = ref_new - ref
-      # if SET is tapped while overriding, do not lower the target below the current speed - except the step to 0,
-      # which depends on the set number alone (owner 2026-12-18)
-      if CS.gasPressed and delta_kph < 0. and not to_zero:
-        delta_kph = max(delta_kph, CS.vEgo * CV.MS_TO_KPH - self.v_cruise_kph)
-      self._apply_software_pcm_cruise_delta(delta_kph, is_metric)
+      self._short_press_step_sp(CS, b.type.raw, is_metric)
     return True
+
+  def _short_press_step_sp(self, CS, button: int, is_metric: bool) -> bool:
+    """One short press of + or - on the software set speed. False when the press does not count (see the checks)."""
+    # stock cruise.py imports this module, so its button tables are imported here, at call time
+    from openpilot.selfdrive.car.cruise import CRUISE_INTERVAL_SIGN, CRUISE_NEAREST_FUNC, IMPERIAL_INCREMENT
+    base = 1. if is_metric else IMPERIAL_INCREMENT
+    st = self.button_change_states[button]
+    if button == ButtonType.accelCruise and (st["standstill"] or CS.cruiseState.standstill):
+      return False
+    if not st["enabled"]:
+      return False
+    if self.update_speed_limit_assist_pre_active_confirmed(button):
+      return False
+
+    round_to_nearest, delta = VCruiseHelperSP.update_v_cruise_delta(self, False, base)
+    ref = self.v_cruise_cluster_kph
+    if round_to_nearest and ref % delta != 0:  # snap the displayed number onto the increment grid
+      ref_new = CRUISE_NEAREST_FUNC[button](ref / delta) * delta
+    else:
+      ref_new = ref + delta * CRUISE_INTERVAL_SIGN[button]
+    to_zero = button == ButtonType.decelCruise and ref <= SHORT_MINUS_ZERO_FROM_DIAL_KPH + 0.05
+    if to_zero:
+      ref_new = 0.  # set number 30 or below: one short - goes straight to the stop target (dpcr 2026-11-07)
+    delta_kph = ref_new - ref
+    # if SET is tapped while overriding, do not lower the target below the current speed - except the step to 0,
+    # which depends on the set number alone (owner 2026-12-18)
+    if CS.gasPressed and delta_kph < 0. and not to_zero:
+      delta_kph = max(delta_kph, CS.vEgo * CV.MS_TO_KPH - self.v_cruise_kph)
+    self._apply_software_pcm_cruise_delta(delta_kph, is_metric)
+    return True
+
+  def _count_pcm_taps_sp(self, CS, is_metric: bool) -> None:
+    """Quick taps reach us as one long assertion of the stalk bit; the PCM counts each of them on its own number
+    (PcmTapCounter). Follow that number while + or - is asserted and apply the taps from the second one on."""
+    taps = self._toyota_taps
+    dial = int(round(CS.cruiseState.speedCluster * (CV.MS_TO_KPH if is_metric else CV.MS_TO_MPH)))  # the cluster's own unit
+    for b in CS.buttonEvents:
+      if b.pressed and b.type.raw in self.button_timers:
+        taps.start(b.type.raw, dial)
+    if taps.button is None:
+      return
+    released = any(not b.pressed and b.type.raw == taps.button for b in CS.buttonEvents)
+    if self.button_timers[taps.button] <= 0 and not released and not any(b.pressed for b in CS.buttonEvents):
+      taps.stop()  # the press ended while we were not looking (not enabled)
+      return
+    if self.v_cruise_kph == 0 and taps.button == ButtonType.accelCruise:
+      return  # from the stop target + goes back to the ceiling on its release
+    taps.update(dial, +1 if taps.button == ButtonType.accelCruise else -1)
+    self._apply_due_taps_sp(CS, is_metric)
+
+  def _apply_due_taps_sp(self, CS, is_metric: bool) -> None:
+    taps = self._toyota_taps
+    for _ in range(taps.due):
+      if not self._short_press_step_sp(CS, taps.button, is_metric):
+        break
+      taps.applied += 1

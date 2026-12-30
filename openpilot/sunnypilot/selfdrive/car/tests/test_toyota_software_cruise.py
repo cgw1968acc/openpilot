@@ -110,10 +110,13 @@ class TestToyotaSoftwareCruise(unittest.TestCase):
     self.engage_with_set()
     target, cluster = self.helper.v_cruise_kph, self.helper.v_cruise_cluster_kph
     self.step(events=[(ButtonType.accelCruise, True)])
-    for i in range(TOYOTA_VIRTUAL_CRUISE_LONG_PRESS + 40):
-      if i % 25 == 0:  # the PCM steps its own number by 1 every ~0.25 s while held
-        self.pcm_kph += 1
-        self.pcm_dial_kph += 1
+    for i in range(TOYOTA_VIRTUAL_CRUISE_LONG_PRESS + 140):
+      # the PCM in a hold (497 holds, routes 09-15..12-28): at 0.57 s its number goes to the next multiple of 5,
+      # then on by 5 every 0.72 s
+      if i == 57:
+        self.pcm_kph, self.pcm_dial_kph = self.pcm_kph + 4, 90.
+      elif i > 57 and (i - 57) % 72 == 0:
+        self.pcm_kph, self.pcm_dial_kph = self.pcm_kph + 5, self.pcm_dial_kph + 5
       self.step()
     self.step(events=[(ButtonType.accelCruise, False)])
     self.assertEqual(self.helper.v_cruise_kph, target)
@@ -299,9 +302,9 @@ class TestToyotaStopTarget(unittest.TestCase):
     seen = []
     self.step(events=[(ButtonType.decelCruise, True)])
     for i in range(TOYOTA_VIRTUAL_CRUISE_LONG_PRESS + 700):
-      if i > TOYOTA_VIRTUAL_CRUISE_LONG_PRESS and i % 14 == 0:             # the PCM steps its number down while held
-        self.pcm_dial_kph = max(30., self.pcm_dial_kph - 1.)
-        self.pcm_kph = max(26., self.pcm_kph - 1.)
+      if i >= 58 and (i - 58) % 72 == 0:                                   # the PCM steps down by 5 every 0.72 s
+        self.pcm_dial_kph = max(30., self.pcm_dial_kph - 5.)               # (recorded: 80 75 70 ... 30)
+        self.pcm_kph = max(26., self.pcm_kph - 5.)
       self.step()
       seen.append(self.helper.v_cruise_cluster_kph)
     self.step(events=[(ButtonType.decelCruise, False)])
@@ -359,3 +362,90 @@ class TestToyotaStopTarget(unittest.TestCase):
     self.step(enabled=True, n=5)
     self.assertAlmostEqual(self.helper.v_cruise_kph, toyota_canonical_from_dial(128.), delta=0.1)
     self.assertEqual(self.helper.v_cruise_cluster_kph, 128.)
+
+
+class TestToyotaRapidTaps(TestToyotaSoftwareCruise):
+  """Quick taps (3-4 a second) reach openpilot as ONE long assertion of the stalk bit, because the car stretches a tap
+  to at least 0.447 s; the PCM steps its own number by 1 per tap, and those steps are counted (PcmTapCounter)."""
+
+  def burst(self, button, dial_steps, release_at):
+    """one assertion of the bit; dial_steps = {frame: new cluster number}; returns the set number after each frame"""
+    seen = []
+    self.step(events=[(button, True)])
+    for i in range(1, release_at):
+      if i in dial_steps:
+        self.pcm_kph += dial_steps[i] - self.pcm_dial_kph
+        self.pcm_dial_kph = dial_steps[i]
+      self.step()
+      seen.append(self.helper.v_cruise_cluster_kph)
+    self.step(events=[(button, False)])
+    seen.append(self.helper.v_cruise_cluster_kph)
+    return seen
+
+  def park_ceiling(self, dial=128.):
+    self.engage_with_set()
+    self.pcm_kph, self.pcm_dial_kph = toyota_canonical_from_dial(dial) * 1.021, dial
+    self.step(n=3)
+
+  def test_three_minus_taps_in_one_assertion(self):
+    """route 0000000c: - three times, PCM steps at 0.13 / 0.46 / 0.75 s, the bit stayed up 1.2 s: used to do nothing"""
+    self.park_ceiling()
+    seen = self.burst(ButtonType.decelCruise, {13: 127., 46: 126., 75: 124.}, 120)
+    self.assertEqual(seen[40], 86.)        # one tap so far: left to the release, as a single press always was
+    self.assertEqual(seen[50], 80.)        # the second tap: both are applied at once (86 -> 85 -> 80)
+    self.assertEqual(seen[80], 75.)        # the third as the PCM counts it
+    self.assertEqual(seen[-1], 75.)        # the release adds nothing
+
+  def test_four_plus_taps_at_four_a_second(self):
+    self.park_ceiling()
+    seen = self.burst(ButtonType.accelCruise, {12: 129., 37: 131., 62: 132., 87: 133.}, 130)
+    self.assertEqual(seen[-1], 105.)       # 86 -> 90 -> 95 -> 100 -> 105
+
+  def test_two_taps_inside_a_second(self):
+    self.park_ceiling()
+    seen = self.burst(ButtonType.decelCruise, {12: 127., 45: 126.}, 90)
+    self.assertEqual(seen[-1], 80.)        # used to count as one press: 85
+
+  def test_a_tap_that_lands_on_a_multiple_of_five_waits_for_the_next_tap_or_the_release(self):
+    self.park_ceiling(127.)
+    seen = self.burst(ButtonType.decelCruise, {12: 126., 45: 125.}, 90)   # 125: could be the PCM lining up for a hold
+    self.assertEqual(seen[60], 86.)
+    self.assertEqual(seen[-1], 80.)        # released with no long-press step: it was a tap
+    self.park_ceiling(127.)
+    before = self.helper.v_cruise_cluster_kph
+    seen = self.burst(ButtonType.decelCruise, {12: 126., 45: 125., 78: 124.}, 120)
+    self.assertEqual(seen[60], before)
+    self.assertEqual(seen[85], before - 15. + (before % 5 and 5 - before % 5))  # the third tap confirms it
+
+  def test_quick_minus_taps_at_a_low_set_number_are_not_a_long_press_to_zero(self):
+    self.park_ceiling()
+    for _ in range(4):
+      self.tap(ButtonType.decelCruise, hold_frames=3)                      # 86 -> 85 -> 80 -> 75 -> 70
+    self.tap(ButtonType.decelCruise, hold_frames=3)
+    self.tap(ButtonType.decelCruise, hold_frames=3)                        # 60: a long press of - would go to 0
+    self.assertEqual(self.helper.v_cruise_cluster_kph, 60.)
+    seen = self.burst(ButtonType.decelCruise, {12: 127., 40: 126., 70: 124.}, 130)   # three taps, bit up 1.3 s
+    self.assertEqual(seen[-1], 45.)
+    self.assertNotIn(0., seen)
+
+  def test_taps_then_a_hold_keep_the_taps_and_then_only_move_the_ceiling(self):
+    """route 000000bd: +, +, then held - PCM 30 31 32 then 35 at 1.19 s and on by 5"""
+    self.park_ceiling(100.)
+    seen = self.burst(ButtonType.accelCruise, {4: 101., 37: 102., 119: 105., 191: 110., 263: 115.}, 300)
+    self.assertEqual(seen[60], 95.)        # two taps: 86 -> 90 -> 95
+    self.assertEqual(seen[-1], 95.)        # the hold after them moves the ceiling only
+
+  def test_a_hold_whose_first_step_is_small_is_still_a_long_press(self):
+    """the PCM lining up on the next multiple of 5 can be a step of 1 or 2 (84 % of the holds with one small step)"""
+    self.park_ceiling(128.)
+    before = self.helper.v_cruise_cluster_kph
+    seen = self.burst(ButtonType.accelCruise, {57: 130., 129: 135., 201: 140.}, 240)
+    self.assertEqual(set(seen), {before})
+    self.setUp()
+    self.pcm_kph, self.pcm_dial_kph = toyota_canonical_from_dial(64.) * 1.021, 64.
+    self.engage_with_set()
+    self.tap(ButtonType.decelCruise, hold_frames=3)                        # 64 -> 60 on the set number
+    self.assertEqual(self.helper.v_cruise_cluster_kph, 60.)
+    seen = self.burst(ButtonType.decelCruise, {57: 60., 129: 55., 201: 50.}, 240)   # 64 -> 60 is a step of 4
+    self.assertEqual(seen[-1], 0.)         # long press of - at 60: straight to 0, as before
+
