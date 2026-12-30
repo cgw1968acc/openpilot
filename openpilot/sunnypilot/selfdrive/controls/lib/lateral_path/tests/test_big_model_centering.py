@@ -228,3 +228,52 @@ def test_inside_lean_only_around_55_on_the_dash_and_only_in_curves():
     assert inside_lean(k(1.5, true(dial)), true(dial)) == pytest.approx(0.0, abs=2.5e-3)
   assert 0.0 < inside_lean(k(1.5, true(52.5)), true(52.5)) < LEAN_FRAC
   assert inside_lean(k(0.2, true(55)), true(55)) == 0.0                                    # a straight
+
+
+def fork_model(path40=0.0, lead_y=0.0, lead_x=40.0, lead_prob=0.99, p=0.95, bend40=0.0, frame=[0]):
+  """a straight 3.3 m lane (+ y right); the path leans path40 at 40 m, the lead sits lead_y off the centre"""
+  from types import SimpleNamespace as NS
+  frame[0] += 1
+  xs = [0., 20., 40., 60., 80.]
+  bend = [bend40 * (x / 40.) ** 2 for x in xs]
+  line = lambda y0: NS(x=xs, y=[y0 + b for b in bend])
+  return NS(frameId=frame[0], laneLines=[line(-4.9), line(-1.65), line(1.65), line(4.9)], laneLineProbs=[0.5, p, p, 0.5],
+            position=NS(x=xs, y=[path40 * (x / 40.) ** 2 + b for x, b in zip(xs, bend, strict=True)]),
+            leadsV3=[NS(prob=lead_prob, x=[lead_x], y=[lead_y])])
+
+
+def test_lead_follow_guard_takes_the_lean_after_a_leaving_lead_off():
+  from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.big_model_centering import LeadFollowGuard, GUARD_DB, GUARD_L
+  v = 68 * KPH
+  g = LeadFollowGuard(DT)
+  k = 0.2 / v ** 2                                                       # the model turns right after the lead
+  out = g.update(k, k, v, fork_model(path40=0.63, lead_y=0.7), True)     # 22:17:16.4 of route bf
+  assert out == pytest.approx(k - 2 * (0.63 - GUARD_DB) / GUARD_L ** 2)
+  assert (k - out) * v ** 2 == pytest.approx(0.147, abs=0.01)
+  # nothing: the lead in the middle, the lead on the other side, a small lean, no lead, lines not trusted, slow, a bend
+  for m in (fork_model(0.63, 0.1), fork_model(0.63, -0.7), fork_model(0.25, 0.7), fork_model(0.63, 0.7, lead_prob=0.2),
+            fork_model(0.63, 0.7, p=0.5), fork_model(0.63, 0.7, bend40=1.2)):
+    assert LeadFollowGuard(DT).update(k, k, v, m, True) == k
+  assert LeadFollowGuard(DT).update(k, k, 45 * KPH, fork_model(0.63, 0.7), True) == k
+  assert LeadFollowGuard(DT).update(k, k, v, fork_model(0.63, 0.7), False) == k        # blinker / hand / lane change
+  assert LeadFollowGuard(DT).update(-k, -k, v, fork_model(-0.63, -0.7), True) == pytest.approx(-out)   # to the left alike
+
+
+def test_lead_follow_guard_holds_through_lost_lines_and_lets_go_without_a_step():
+  from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.big_model_centering import LeadFollowGuard, GUARD_HOLD_A, \
+    GUARD_HOLD_T, GUARD_RELEASE
+  v = 68 * KPH
+  g = LeadFollowGuard(DT)
+  k0 = 0.0
+  ref = g.update(k0, k0, v, fork_model(0.63, 0.7), True)                 # acted once on trusted lines
+  k = 0.35 / v ** 2                                                      # then the lines go and the model turns right
+  outs = [g.update(k, k, v, fork_model(0.63, 0.7, p=0.1), True) for _ in range(int((GUARD_HOLD_T + 3.0) / DT))]
+  hold = outs[:int(GUARD_HOLD_T / DT) - 1]
+  assert max(hold) * v ** 2 == pytest.approx(ref * v ** 2 + GUARD_HOLD_A, abs=1e-3)   # held within the band
+  assert max(abs(b - a) for a, b in zip(outs, outs[1:], strict=False)) * v ** 2 <= GUARD_RELEASE * DT + 1e-6   # no step
+  assert outs[-1] == k                                                   # and the model's own request again
+  # lines back and trusted with nothing to take off: over at once
+  g = LeadFollowGuard(DT)
+  g.update(k0, k0, v, fork_model(0.63, 0.7), True)
+  g.update(k, k, v, fork_model(0.63, 0.7, p=0.1), True)
+  assert g.update(k, k, v, fork_model(0.0, 0.0), True) == k

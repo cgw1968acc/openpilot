@@ -320,3 +320,94 @@ class StraightCentre:
     if self.corr == 0. or v_ego < 1.:
       return desired_curvature
     return desired_curvature + self.corr / v_ego ** 2
+
+
+# Owner 2026-12-30, bookmark 22:17:25 (route 000000bf, Lebowski, 68 km/h, a straight elevated road): "the car ahead
+# left for the off-ramp and my car, with no blinker, left the lane after it - that is not right, how to correct it?"
+# The model's path went where the lead went: at 40 m it pointed 0.36-0.70 m right of the lane centre while the model
+# saw the lead 0.5-1.0 m right, with both lines still seen (22:17:16.4: 0.86 / 0.90, path 0.63 m off the centre),
+# 1.2 s before its request turned (+0.38 m/s^2 for 1.5 s). Then both lines vanished (0.27 / 0.05) for 2 s, the car
+# ended 1.0 m right, 0.6 m from the line, and the owner pulled it back.
+# LeadFollowGuard: on a straight lane with both lines trusted and a lead that sits off the lane centre, what the
+# model's path at GUARD_L leans to the lead's side beyond GUARD_DB is taken off the request (2 * excess / L^2, the
+# curvature that makes that difference at L). Once it has acted and the lines go, the model's request is held within
+# GUARD_HOLD_A of the last guarded value for GUARD_HOLD_T - a fork is exactly where the lines go. Not with a blinker,
+# the driver's hand on the wheel or a lane change (the caller's 'allowed'): following the lead out on purpose is his
+# to signal. Not in a curve (GUARD_LANE_A): before that condition the replay acted 4 times in curves of 1.2-2.2 m/s^2.
+# Replay over every rlog of 12-29 / 12-30 (123 min within the conditions, 31 min with a lead and trusted lines): it
+# acted 7 times; six of them <= 0.5 s, <= 0.08 m/s^2, under 0.01 m; and at 22:17:16 for 2.9 s, up to 0.41 m/s^2 -
+# open loop the model's request moves the car 0.45 m right in 3 s, the guarded one -0.09 m. One real event only, and
+# there the lines were trusted for just 0.75 s after the path left: a fork whose lines go sooner is not caught.
+GUARD_L = 40.0                     # m ahead
+GUARD_XS = (0.0, 20.0, 40.0, 60.0)  # m: where the lane centre is read
+GUARD_DB = 0.30                    # m the path may lean off the lane centre at GUARD_L
+GUARD_LEAD_OFF = (0.30, 2.0)       # m: the lead's offset from the lane centre that counts
+GUARD_LEAD_PROB = 0.5
+GUARD_LEAD_X = (10.0, 80.0)        # m
+GUARD_LANE_A = 0.4                 # m/s^2: the lane's own bend (centre line, second difference) below this = straight
+GUARD_DEV_MAX = 2.0                # m: beyond this the reading is not believed
+GUARD_V_BP = [50. * CV.KPH_TO_MS, 60. * CV.KPH_TO_MS]
+GUARD_HOLD_T = 2.5                 # s after the last trusted reading that acted
+GUARD_HOLD_A = 0.10                # m/s^2 the model's request may leave the held value by
+GUARD_RELEASE = 0.3                # m/s^3: after GUARD_HOLD_T that band widens at this rate (no step when it ends)
+
+
+class LeadFollowGuard:
+  def __init__(self, dt: float):
+    self.dt = dt
+    self.frame = None
+    self.trusted = False
+    self.excess = 0.0   # m, signed: what the path leans to the lead's side beyond the dead band (+ = right)
+    self.lane_k = 0.0   # 1/m: the lane's own curvature
+    self.holding = False
+    self.hold_t = 0.0
+    self.k_ref = 0.0
+
+  def _read(self, model_v2) -> None:
+    """from one model frame: are the lines trusted, and how far the path leans after an off-centre lead"""
+    self.trusted, self.excess = False, 0.0
+    if len(model_v2.laneLines) < 4 or len(model_v2.laneLineProbs) < 4 or len(model_v2.position.x) < 2:
+      return
+    left, right = model_v2.laneLines[1], model_v2.laneLines[2]
+    if len(left.x) < 2 or len(right.x) < 2 or min(model_v2.laneLineProbs[1], model_v2.laneLineProbs[2]) < MIN_PROB:
+      return
+    ctr = (np.interp(GUARD_XS, left.x, left.y) + np.interp(GUARD_XS, right.x, right.y)) / 2.
+    if not WIDTH_RANGE[0] < float(np.interp(0., right.x, right.y) - np.interp(0., left.x, left.y)) < WIDTH_RANGE[1]:
+      return
+    self.trusted = True
+    self.lane_k = abs(float(ctr[2] - 2. * ctr[1] + ctr[0])) / (GUARD_XS[1] - GUARD_XS[0]) ** 2
+    if len(model_v2.leadsV3) == 0:
+      return
+    lead = model_v2.leadsV3[0]
+    if lead.prob <= GUARD_LEAD_PROB or len(lead.x) == 0 or not GUARD_LEAD_X[0] < lead.x[0] < GUARD_LEAD_X[1]:
+      return
+    lead_off = float(lead.y[0] - np.interp(lead.x[0], GUARD_XS, ctr))
+    dev = float(np.interp(GUARD_L, model_v2.position.x, model_v2.position.y) - np.interp(GUARD_L, GUARD_XS, ctr))
+    if GUARD_DB < abs(dev) < GUARD_DEV_MAX and GUARD_LEAD_OFF[0] < abs(lead_off) < GUARD_LEAD_OFF[1] and dev * lead_off > 0.:
+      self.excess = float(np.sign(dev) * (abs(dev) - GUARD_DB))
+
+  def update(self, curvature: float, model_curvature: float, v_ego: float, model_v2, allowed: bool) -> float:
+    """the curvature with the lean after the lead taken off (model frame: + y and + curvature are both to the right)"""
+    w = float(np.interp(v_ego, GUARD_V_BP, [0.0, 1.0]))
+    if not allowed or model_v2 is None or w <= 0.:
+      self.holding, self.frame = False, None
+      return curvature
+    frame = getattr(model_v2, 'frameId', None)
+    if frame is None or frame != self.frame:
+      self.frame = frame
+      self._read(model_v2)
+    if self.trusted:
+      if self.excess != 0. and self.lane_k * v_ego ** 2 < GUARD_LANE_A:
+        corr = -2. * self.excess / GUARD_L ** 2 * w
+        self.holding, self.hold_t, self.k_ref = True, GUARD_HOLD_T, model_curvature + corr
+        return curvature + corr
+      self.holding = False   # lines trusted and nothing to take off: over
+      return curvature
+    if self.holding:   # it acted and the lines are gone: the request stays near what it was, then is let go at a rate
+      self.hold_t -= self.dt
+      lim = (GUARD_HOLD_A + GUARD_RELEASE * max(-self.hold_t, 0.)) / max(v_ego, 1.) ** 2
+      if self.hold_t <= 0. and abs(model_curvature - self.k_ref) <= lim:
+        self.holding = False
+        return curvature
+      return curvature + float(np.clip(model_curvature, self.k_ref - lim, self.k_ref + lim)) - model_curvature
+    return curvature

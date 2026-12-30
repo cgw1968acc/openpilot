@@ -9,7 +9,8 @@ from openpilot.sunnypilot.selfdrive.controls.lib.nnlc.nnlc import NeuralNetworkL
 from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_ext_override import LatControlTorqueExtOverride
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.corrections import LateralPathCorrections
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.curve_bias import apply_curve_outward_bias
-from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.big_model_centering import InsidePullOut, OutsideRelief, StraightCentre, inside_lean, outward_keep, tightness_bias
+from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.big_model_centering import InsidePullOut, LeadFollowGuard, OutsideRelief, StraightCentre, inside_lean, \
+  outward_keep, tightness_bias
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.model_switch import SmallModelWeight
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.gains import KP_INTERP_TN, get_highway_friction_scale, \
   get_low_speed_ff_gain
@@ -62,6 +63,7 @@ class LatControlTorqueExt(NeuralNetworkLateralControl, LatControlTorqueExtOverri
     self.small_model_weight = SmallModelWeight(lac_torque.dt)  # which tune: tncr1 (small model) or the big model's line
     self.inside_pull_out = InsidePullOut(lac_torque.dt)  # big model: keeps off the inside line in curves
     self.straight_centre = StraightCentre(lac_torque.dt)  # big model: a little towards the lane centre on straights
+    self.lead_follow_guard = LeadFollowGuard(lac_torque.dt)  # big model: not out of the lane after a lead that leaves it
     self.outside_relief = OutsideRelief(lac_torque.dt)  # big model: gives the outward bias back when the car is outside
     self.nnlc_low_speed_handover = self.tn_stock_controller
     # tnpb2: highway friction feed-forward scale (lateral_path/gains.py), applied in update_override_torque_params()
@@ -97,6 +99,7 @@ class LatControlTorqueExt(NeuralNetworkLateralControl, LatControlTorqueExtOverri
     if not active:
       self.inside_pull_out.update(desired_curvature, CS.vEgo, None, False)
       self.straight_centre.update(desired_curvature, CS.vEgo, None, False)
+      self.lead_follow_guard.update(desired_curvature, desired_curvature, CS.vEgo, None, False)
       self.outside_relief.update(desired_curvature, desired_curvature, CS.vEgo, None, False)
       return desired_curvature
     curvature = apply_curve_outward_bias(desired_curvature, CS.vEgo) * (1.0 - tightness_bias(desired_curvature, CS.vEgo))
@@ -106,7 +109,8 @@ class LatControlTorqueExt(NeuralNetworkLateralControl, LatControlTorqueExtOverri
     curvature = self.outside_relief.update(curvature, desired_curvature, CS.vEgo, self.model_v2, allowed)
     curvature += inside_lean(desired_curvature, CS.vEgo) * desired_curvature  # a little to the inside at 55 on the dash only
     curvature = self.inside_pull_out.update(curvature, CS.vEgo, self.model_v2, allowed)
-    return self.straight_centre.update(curvature, CS.vEgo, self.model_v2, allowed)
+    curvature = self.straight_centre.update(curvature, CS.vEgo, self.model_v2, allowed)
+    return self.lead_follow_guard.update(curvature, desired_curvature, CS.vEgo, self.model_v2, allowed)  # with no blinker, not after a lead that leaves the lane
 
   def correct_desired_curvature(self, desired_curvature: float, CS, active: bool) -> float:
     """Hook called by LatControlTorque.update() before it uses the desired curvature; stock = unchanged.
