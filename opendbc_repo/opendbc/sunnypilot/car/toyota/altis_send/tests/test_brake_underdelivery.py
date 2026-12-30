@@ -122,9 +122,14 @@ class TestReleaseHysteresisFeedforward(unittest.TestCase):
     self.assertLessEqual(max(d), REL_RATE * DT + 1e-9)
 
   def test_fades_out_of_the_band_and_with_time(self):
-    for kph in (1.0, 20.0):
-      c, out = self.run_release(-2.5, -0.6, kph)
-      self.assertAlmostEqual(out[-1], -0.6, places=6, msg=kph)
+    c, out = self.run_release(-2.5, -0.6, 20.0)
+    self.assertAlmostEqual(out[-1], -0.6, places=6)
+    # below the band (2026-12-30): a small release is left alone as before, a large one keeps REL_LOW_W of the make-up
+    # down to the wheel stop (test_release_low.py)
+    c, out = self.run_release(-1.2, -0.6, 1.0)
+    self.assertAlmostEqual(out[-1], -0.6, places=6)
+    c, out = self.run_release(-2.5, -0.6, 1.0)
+    self.assertLess(out[-1], -0.6 - 0.2)
     c, out = self.run_release(-2.5, -0.6, 5.0, n_end=int(REL_T / DT) + 80)   # REL_T after the firm part: what is left is
     self.assertLess(c.rel, 0.10)                                              # only the addition's own history, fading
 

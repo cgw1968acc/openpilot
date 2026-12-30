@@ -125,9 +125,9 @@ class AltisSend:
                                                    relaxed=lead_distance_bars == 3,
                                                    handover=not self.engage_close.active)
       pcm_accel_cmd = self.delivery_trim.apply(pcm_accel_cmd, CS.out.vEgo, CS.out.standstill, CC.longActive)
-      pcm_accel_cmd = self.brake_corrections.handover.release_ff(pcm_accel_cmd, CS.out.vEgo, not stopping and not fcw_alert and not max_brake)
+      pcm_accel_cmd = self.brake_corrections.handover.release_ff(pcm_accel_cmd, CS.out.vEgo, (not stopping or not CS.out.standstill) and not fcw_alert and not max_brake)
       pcm_accel_cmd = max(actuators.accel, self.params.ACCEL_MIN) if max_brake else pcm_accel_cmd  # urgent brake as it is
-      pcm_accel_cmd = end_force_cap(pcm_accel_cmd, actuators.accel, CS.out.vEgo, CS.out.standstill, last_sent, DT)
+      pcm_accel_cmd = end_force_cap(pcm_accel_cmd, actuators.accel - self.brake_corrections.handover.end_rel, CS.out.vEgo, CS.out.standstill, last_sent, DT)
     else:
       self.long_pid.reset()
       self.brake_corrections.reset()

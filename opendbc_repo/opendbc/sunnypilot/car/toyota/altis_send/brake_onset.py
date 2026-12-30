@@ -463,6 +463,26 @@ REL_MAX = 0.6           # m/s^2: most that is added
 REL_RATE = 2.0          # m/s^3: the addition changes at most this fast
 REL_V_BP = [1.6 / 3.6, 2.5 / 3.6, 9.0 / 3.6, 13.0 / 3.6]  # m/s
 REL_W = [0.0, 1.0, 1.0, 0.0]
+# tnpbb 2026-12-30 (owner on the 13:06 bookmark, route 0000022a, 84725613d: "the mid brake still joins the end heavy down to
+# 5 - 3 km/h, then lets go visibly and creeps to the stop - as little creep as possible, or a smooth decel into the stop").
+# 13:06: a lead braked to a stop, the command was -1.9 at 24 - 12 km/h and -1.24 at 4 km/h, the end line took it to -0.40
+# at 1 km/h within 0.9 s; the car was down to 0.6 km/h at 3.5 m, then sped up again (+0.2 m/s^2, 1.6 km/h) on -0.37 ..
+# -0.46 and rolled 3 s to 2.4 m. The four firm stops of that day (mid -1.8 or more) all did it (3.4 - 4.0 s under
+# 2.5 km/h, ending 2.3 - 2.6 m), the light ones did not (1.1 - 1.6 s, 3.6 - 4.2 m); so did dppb's on 12-27 (3 - 4.4 s).
+# Cause: the make-up above ended at 1.6 km/h (REL_W 0 there, and end_force_cap takes the rest off below 2 km/h), but the
+# hysteresis does not. 284 qlog segments (12-21 .. 12-30, 1632 samples at 0.4 - 2.5 km/h, real decel from the speed):
+# deficit = 0.20 x release at 1.0 - 1.6 km/h and 0.21 at 1.6 - 2.5, as higher up; by size of the release at 1.0 - 1.6 km/h
+# the car gives -0.26 .. -0.32 for -0.32 .. -0.41 sent while the release is under 1.2, and -0.02 for -0.44 above it.
+# So for a large release the make-up stays on down to the wheel stop: REL_LOW_W of it, faded in between REL_LOW_BP of
+# release, and end_force_cap lets that part through (end_rel). A stop whose firmest command of the last 3 s is within
+# 0.8 of the present one is untouched - the closed loop (stopdb dsim with the low-speed hysteresis in the plant, 133
+# recorded starts x 3 plant strengths): stops lighter than -1.2 identical in every one; mid -1.8 .. -2.4: time under
+# 2.5 km/h 3.2 -> 1.5 s, gap 3.27 -> 3.68 m, real re-firming inside the last 2 s 0.51 -> 0.31; firmer than -2.4: 3.4 ->
+# 1.2 s, 2.73 -> 3.59 m, closer than 3.0 m 14 -> 7 of 20; real decel at the stop instant median -0.32 -> -0.32 / -0.40 ->
+# -0.38 (the firmest tenth of the -1.8 .. -2.4 group -0.45 -> -0.55). The sent number is firmer than the request below
+# 2 km/h (13:06 would have sent about -0.60 for the -0.40 at 1 km/h), the car's decel is the request.
+REL_LOW_W = 0.7                 # share of the make-up kept below REL_V_BP[0], down to the wheel stop (0.5 / 0.7 / 1.0: under 2.5 km/h 1.9 / 1.7 / 1.5 s, stop instant -0.34 / -0.37 / -0.41) ...
+REL_LOW_BP = [0.8, 1.2]         # m/s^2 ... for a release of this size (none below, all of it above)
 PID_HOLD_V = 9.0 / 3.6  # m/s
 PID_BLEED_NEG = 0.5  # m/s^2 per s: a braking integral fades this fast
 PID_BLEED_POS = 2.0  # m/s^2 per s: a gas integral (left from the launch) fades this fast
@@ -472,11 +492,13 @@ class BrakeHandoverFeedforward:
     self.dt = dt
     self.extra = 0.0
     self.rel = 0.0  # release hysteresis feed-forward (release_ff), m/s^2 firmer
+    self.low = 0.0  # 0..1: how much of it is kept below REL_V_BP[0] (a large release only)
     self.sent = deque(maxlen=max(int(REL_T / dt), 1))  # firmness of the commands sent in the last REL_T s
 
   def reset(self) -> None:
     self.extra = 0.0
     self.rel = 0.0
+    self.low = 0.0
     self.sent.clear()
 
   def update(self, accel_request: float, v_ego: float, active: bool = True) -> float:
@@ -496,13 +518,19 @@ class BrakeHandoverFeedforward:
   def release_ff(self, accel_cmd: float, v_ego: float, active: bool = True) -> float:
     """the command made firmer by what the brake's release hysteresis will take away (see REL_*)"""
     firmest = max(self.sent) if self.sent else 0.0
-    w = float(np.interp(v_ego, REL_V_BP, REL_W)) if active and accel_cmd < 0.0 else 0.0
+    self.low = float(np.interp(firmest + accel_cmd, REL_LOW_BP, [0.0, 1.0])) if active and accel_cmd < 0.0 else 0.0
+    w = float(np.interp(v_ego, REL_V_BP, [REL_LOW_W * self.low] + REL_W[1:])) if active and accel_cmd < 0.0 else 0.0
     # delivered = sent + REL_K * (firmest + sent - REL_FREE)  ->  the sent command whose delivery is accel_cmd
     target = float(np.clip(accel_cmd - (accel_cmd - REL_K * (firmest - REL_FREE)) / (1.0 + REL_K), 0.0, REL_MAX)) * w
     self.rel = float(np.clip(target, self.rel - REL_RATE * self.dt, self.rel + REL_RATE * self.dt))
     out = accel_cmd - self.rel
     self.sent.append(-out if active else 0.0)
     return out
+
+  @property
+  def end_rel(self) -> float:
+    """the part of the make-up that stays on down to the wheel stop (the end-force cap lets it through)"""
+    return self.rel * self.low
 
   def condition_pid(self, pid, accel_request: float, v_ego: float) -> bool:
     """below PID_HOLD_V while braking: bleed the integrator toward zero; returns True = freeze it this step"""
