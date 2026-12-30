@@ -58,6 +58,14 @@ ADD_V_BP = [12.0 / 3.6, 15.0 / 3.6]  # m/s: below the first the candidate is not
 # again, and the model rolls on to its own point. So the same hold also begins while the car is still rolling, once
 # it is within ROOM_MIN of the aim and slower than V_ARRIVE.
 V_ARRIVE = 0.8      # m/s (2.9 kph)
+# The same stop, from the rlog (modelV2, read when the device came home): the model itself asked a level -1.45 .. -1.61
+# from 31 kph down to 12 kph. Its stop point only appeared at 19.5 kph, 9.6 m ahead; standing 2 m before that from
+# 5.4 m/s needs -1.93, so this file added -0.16 at 19.5 kph, -0.35 at 16 kph and -0.47 at 12 kph (plan -2.06) on a
+# brake that was already firm - "middle and end too heavy". 2 m out of the last 9.6 m cannot be had gently. So what
+# may be added shrinks as the model itself brakes firmer: all of EXTRA_MAX up to FIRM_A[1], FIRM_SHARE of it from
+# FIRM_A[0]. Such a stop ends a little past the aim, still before the model's point (smooth before distance).
+FIRM_A = [-1.6, -1.0]  # m/s^2 the model asks
+FIRM_SHARE = 0.2
 
 
 class StopLine:
@@ -126,7 +134,7 @@ class StopLine:
     if room <= ROOM_MIN and v_ego < V_ARRIVE and self.plan_end <= ahead + HOLD_GO:
       return min(a_model + self.extra, HOLD_A), True  # arriving at the aim: stop here, do not roll on to the model's point
     need = -v_ego ** 2 / (2.0 * max(room, ROOM_MIN))
-    target = float(np.clip(need - a_model, -EXTRA_MAX * w, 0.0))
+    target = float(np.clip(need - a_model, -EXTRA_MAX * w * float(np.interp(a_model, FIRM_A, [FIRM_SHARE, 1.0])), 0.0))
     add_rate = RATE * float(np.interp(v_ego, ADD_V_BP, [0.0, 1.0]))  # close to the stop: what is there stays or eases
     self.extra += float(np.clip(target - self.extra, -add_rate * self.dt, RATE * self.dt))
     return a_model + self.extra, should_stop

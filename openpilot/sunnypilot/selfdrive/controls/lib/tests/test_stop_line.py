@@ -143,3 +143,12 @@ def test_arriving_at_the_aim_still_rolling_it_stops_there():
   s.odo = s.stop_pos - sl.LINE_MARGIN - 0.3
   assert s.update(-0.05, False, 5.0 * KPH, model(2.3), False, None)[1] is False     # too fast to be arriving
   assert s.update(0.3, False, v, model(None, end=40.0), False, None)[1] is False    # the model drives on (green)
+
+
+def test_a_firm_model_brake_gets_little_added():
+  # owner 2026-12-30 bookmark 20:59:27 (rlog): 19.5 kph, the model's point 9.6 m ahead, the model asking -1.6
+  v, d = 19.5 * KPH, 9.6
+  a, _ = approach(sl.StopLine(DT), v, d, -1.6, n=100)
+  assert a == pytest.approx(-1.6 - sl.EXTRA_MAX * sl.FIRM_SHARE)          # -1.76, was -1.93
+  a, _ = approach(sl.StopLine(DT), v, d, -1.0, n=100)                     # a gentle brake: as before
+  assert a == pytest.approx(max(-v ** 2 / (2 * (d - sl.LINE_MARGIN)), -1.0 - sl.EXTRA_MAX))
