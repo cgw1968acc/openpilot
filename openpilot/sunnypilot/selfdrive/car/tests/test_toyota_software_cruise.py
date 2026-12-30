@@ -75,7 +75,7 @@ class TestToyotaSoftwareCruise(unittest.TestCase):
     # PCM pairs read off the Corolla Cross (rlog 2026-09-25): SET_SPEED 80 (0xB4 units, ~canonical 78.4) shows as dial 86,
     # 112 -> 120; the HUD number IS the dial number, so dial 86 must drive canonical ~78.2
     self.assertAlmostEqual(toyota_canonical_from_dial(86.), 78.2, delta=0.3)
-    self.assertAlmostEqual(toyota_dial_from_canonical(112. / 1.021), 120., delta=0.6)
+    self.assertAlmostEqual(toyota_dial_from_canonical(112. / 1.021), 120., delta=0.8)   # the offset is 0.5 under the measured line (2026-09-26, 2026-12-30)
 
   # --- SET mirrors the PCM once, on the dial's calibration ---------------------------------------------------------
   def test_set_mirrors_pcm_on_dial_calibration(self):
@@ -492,4 +492,26 @@ class TestToyotaRapidTaps(TestToyotaSoftwareCruise):
     self.assertEqual(self.helper.v_cruise_cluster_kph, 60.)
     seen = self.burst(ButtonType.decelCruise, {57: 60., 129: 55., 201: 50.}, 240)   # 64 -> 60 is a step of 4
     self.assertEqual(seen[-1], 0.)         # long press of - at 60: straight to 0, as before
+
+  def test_a_held_minus_goes_to_zero_with_the_pcms_own_long_step_and_res_brings_the_old_target_back(self):
+    """owner 2026-12-30 21:00, route 000000bc: set 60, - held for zero while the PCM ran its number down to 50; RES
+    then only came back to 51 and every further + crawled up under the ceiling cap: "after zero RES does nothing"."""
+    self.setUp()
+    self.pcm_kph, self.pcm_dial_kph = toyota_canonical_from_dial(60.) * 1.021, 60.
+    self.engage_with_set()
+    self.assertEqual(self.helper.v_cruise_cluster_kph, 60.)
+    seen = self.burst(ButtonType.decelCruise, {57: 55.}, 80)      # the PCM's long-press step at 0.57 s, let go at 0.8 s
+    self.assertEqual(seen[50], 60.)
+    self.assertEqual(seen[58], 0.)                                # zero with that step, not at the 1 s mark
+    self.assertEqual(seen[-1], 0.)                                # and the early release is not a short press
+    seen = self.burst(ButtonType.accelCruise, {10: 56.}, 46)      # RES: the PCM counts it too
+    self.assertEqual(seen[-1], 60.)                               # back at the 60 he had, not at the PCM's 56
+    self.setUp()
+    self.pcm_kph, self.pcm_dial_kph = toyota_canonical_from_dial(60.) * 1.021, 60.
+    self.engage_with_set()
+    seen = self.burst(ButtonType.decelCruise, {57: 55., 129: 50.}, 150)   # held longer: the PCM is at 50
+    self.assertEqual(seen[-1], 0.)
+    seen = self.burst(ButtonType.accelCruise, {10: 51.}, 46)
+    self.assertGreaterEqual(seen[-1], 57.)                        # as far as the ceiling cap lets it (PCM + 7), not 51
+    self.assertLessEqual(seen[-1], 60.)
 

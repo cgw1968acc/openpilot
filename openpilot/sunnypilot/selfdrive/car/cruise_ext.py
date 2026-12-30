@@ -46,8 +46,10 @@ TOYOTA_PCM_SET_SPEED_HEADROOM_KPH = 7.
 # 0xB4, neither of which is the dial, hence the 7% miss.) The car drives canonical = (display - offset) / slope
 # (tncr18 f89b54e8e0).
 TOYOTA_DIAL_SLOPE = 1.0457 * 1.021
-TOYOTA_DIAL_OFFSET_KPH = 2.53  # 2.73 measured; -0.2 on 2026-09-26 so the dial sits ~0.2 above the set number instead of
-                                #  fractionally below it (the driver saw the dial round down to N-1 at times)
+TOYOTA_DIAL_OFFSET_KPH = 2.23  # 2.73 measured; -0.2 on 2026-09-26 so the dial sits ~0.2 above the set number instead of
+                                #  fractionally below it (the driver saw the dial round down to N-1 at times); another
+                                #  -0.3 on 2026-12-30: "set 70, the dash reads 69" (routes b7 / bc: the car held 63.24
+                                #  for a target of 63.20, so the dash itself is that much under the line at 70)
 # A long press is how the driver moves the PCM's own number (this car steps it by 1 every ~0.25 s while held). With
 # openpilot owning the set speed, the driver uses a long press to park the PCM ceiling high (e.g. 120) once per drive
 # and openpilot's own target is left untouched by it; short presses then move openpilot's target by the custom
@@ -207,6 +209,7 @@ class VCruiseHelperSP:
     self._toyota_engaged_prev = False
     self._toyota_engaged_by_set = True
     self._toyota_taps = PcmTapCounter()
+    self._toyota_before_zero = 0.0  # the last target above 0, for RES / + from the stop target
 
   def read_custom_set_speed_params(self) -> None:
     self.custom_acc_enabled = self.params.get_bool("CustomAccIncrementsEnabled")
@@ -336,7 +339,14 @@ class VCruiseHelperSP:
     ceiling_dial = CS.cruiseState.speedCluster * CV.MS_TO_KPH
     if ceiling_dial <= 0.0:
       return
-    self.v_cruise_kph = round(float(np.clip(toyota_canonical_from_dial(ceiling_dial), self.v_cruise_min, V_CRUISE_MAX)), 1)
+    target = toyota_canonical_from_dial(ceiling_dial)
+    # Owner 2026-12-30 21:00 (route 000000bc): "after going to zero RES does nothing". He had set 60 and held - for
+    # zero; while it was held the PCM ran its own number down 60 -> 55 -> 50, so RES came back to 51 and every further
+    # + only gave what the ceiling cap let through (55, 60, 63.7, 64.8 ..). The target he had before the zero is taken
+    # again when it is above the PCM's number, as far as the ceiling cap allows (the PCM holds no more than that).
+    if self._toyota_before_zero > target and CS.cruiseState.speed > 0:
+      target = min(self._toyota_before_zero, CS.cruiseState.speed * CV.MS_TO_KPH + TOYOTA_PCM_SET_SPEED_HEADROOM_KPH)
+    self.v_cruise_kph = round(float(np.clip(target, self.v_cruise_min, V_CRUISE_MAX)), 1)
     self.v_cruise_cluster_kph = toyota_dial_from_canonical(self.v_cruise_kph)
 
   def pcm_ceiling_sp(self, CS) -> None:
@@ -370,7 +380,10 @@ class VCruiseHelperSP:
     number 85, - held 12.7 s - the PCM's number ran down from 97 to 30 and pulled the set number with it through the
     ceiling cap, 85 -> 80 -> ... -> 39, and it never went to 0 because 85 was above 60 at the one moment that was
     looked at). Now a held - goes to 0 as soon as the set number is 60 or below, whenever that happens in the hold."""
-    if self.button_timers[ButtonType.decelCruise] <= self.cruise_long_press_frames:
+    # the PCM's own long-press step (0.53 s or later, PcmTapCounter.long) shows the hold before the 1 s mark does: the
+    # driver sees 0 and lets go sooner, and the PCM's number - the ceiling - is run down by one step less (2026-12-30)
+    pcm_long = self._toyota_taps.button == ButtonType.decelCruise and self._toyota_taps.long and self.button_timers[ButtonType.decelCruise] > 0
+    if self.button_timers[ButtonType.decelCruise] <= self.cruise_long_press_frames and not pcm_long:
       return
     if not self.button_change_states[ButtonType.decelCruise]["enabled"]:
       return
@@ -391,6 +404,8 @@ class VCruiseHelperSP:
     Returns True when it handled the presses (Toyota software set speed), False to let stock handle them."""
     if not self.software_pcm_cruise_speed:
       return False
+    if self.v_cruise_kph > 0:
+      self._toyota_before_zero = self.v_cruise_kph
     self._count_pcm_taps_sp(CS, is_metric)
     self.long_minus_to_zero_sp(CS, is_metric)
     for b in CS.buttonEvents:
@@ -401,12 +416,13 @@ class VCruiseHelperSP:
         continue  # spurious
       taps = self._toyota_taps
       if taps.button == b.type.raw:
+        pcm_long_minus = taps.long and b.type.raw == ButtonType.decelCruise
         taps.release()
         self._apply_due_taps_sp(CS, is_metric)
         handled = taps.applied > 0
         taps.stop()
-        if handled:
-          continue  # a burst of taps: each one was applied as the PCM counted it
+        if handled or pcm_long_minus:
+          continue  # a burst of taps: each one was applied as the PCM counted it; a - the PCM took as a hold is no tap
       st = self.button_change_states[b.type.raw]
       if b.type.raw == ButtonType.accelCruise and self.v_cruise_kph == 0 and st["enabled"]:
         # set speed 0 (stopping or stopped): RES / +, short or long, goes back up to the ceiling (dpcr, road 11-06
