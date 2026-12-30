@@ -149,7 +149,39 @@ class InsidePullOut:
 # (the pull-out above keeps working there). Same trust conditions as the pull-out; in that curve the INSIDE line was
 # the badly seen one (0.33-0.58) and the outside line was good (0.83-0.94), so the outside line alone is enough when
 # the lane width is remembered.
-RELIEF_BP = [0.20, 0.40]   # m towards the outside: share of the outward bias given back
+#
+# Owner 2026-12-30, bookmark 20:19:28 (route 000000bb, Lebowski, 91 km/h true / about 100 on the dash, a long right
+# bend): "this right bend ran towards the outside - maybe the outward correction has to go under Lebowski?" The model
+# asked 1.6 m/s^2, 85 % of it was sent (speed schedule 15.5 % from 90 km/h), the car sat 0.12-0.19 m outside for 8 s
+# with 0.4-0.6 of the torque limit, and the relief never began (below 0.20 m). Lebowski since 12-28, qlogs, both lines
+# trusted, hands off, steady, offset towards the INSIDE (median) at 80-100 km/h: 0.3-0.8 m/s^2 -0.02 .. +0.02 m (centred),
+# 0.8-1.3 +0.03 / -0.08, 1.3-2.5 -0.07 / -0.11; at 60-80 km/h +0.01 .. +0.06 throughout; at 45-60 km/h and 1.3-2.5
+# -0.03 / -0.07. And the three tight bends of 12-28 at 55-67 km/h (request up to 3.1 m/s^2, torque at the limit) ran
+# 0.34-0.64 m outside at the widest. So the bias is right for gentle curves and too much as the request grows; taking
+# it out altogether would put the gentle curves on the inside (0.03 m per 1 %, see the top). Then: "adjust it to
+# whatever is most centred, always, no need to ask again."
+# outward_keep(): the share of the outward fractions that is kept, by what the model asks -
+#   - fast (fading in from KEEP_V_BP): all of it up to KEEP_A_BP[0], KEEP_FAST at KEEP_A_BP[1] (15.5 % -> 10.9 %
+#     at 1.6 m/s^2, about 0.14 m);
+#   - any speed: none of it from KEEP_FIRM_BP[1] - where the request is that firm the torque is at its limit and every
+#     per cent taken off is lane position lost on the outside.
+# And the relief begins nearer the centre, RELIEF_BP 0.20-0.40 -> 0.10-0.30 m: what is left over is closed by where
+# the car is measured, in either kind of curve.
+KEEP_A_BP = [0.8, 1.6]                                    # m/s^2 the model asks
+KEEP_FAST = 0.70
+KEEP_V_BP = [80. * CV.KPH_TO_MS, 90. * CV.KPH_TO_MS]      # none of this below 80 km/h, all of it from 90
+KEEP_FIRM_BP = [1.8, 2.4]                                 # m/s^2: the bias fades out over this range, at any speed
+
+
+def outward_keep(model_curvature: float, v_ego: float) -> float:
+  """share (0 .. 1) of the outward fractions that is applied to this request"""
+  a = abs(model_curvature) * v_ego ** 2
+  fast = float(np.interp(v_ego, KEEP_V_BP, [0.0, 1.0]))
+  keep = 1.0 - fast * (1.0 - float(np.interp(a, KEEP_A_BP, [1.0, KEEP_FAST])))
+  return keep * float(np.interp(a, KEEP_FIRM_BP, [1.0, 0.0]))
+
+
+RELIEF_BP = [0.10, 0.30]   # m towards the outside: share of the outward bias given back
 RELIEF_V = [0.0, 1.0]
 
 

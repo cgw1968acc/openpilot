@@ -155,9 +155,10 @@ def test_outside_relief_gives_the_bias_back_in_proportion():
 
   assert run(mv(1.7, 1.7)) == biased                                   # centred: nothing
   assert run(mv(1.2, 2.2)) == biased                                   # inside: nothing
-  assert run(mv(1.85, 1.55)) == biased                                 # 0.15 m outside: within the deadband
-  assert run(mv(2.0, 1.4)) == pytest.approx(biased + 0.5 * (k - biased), rel=1e-3)   # 0.30 m outside: half
-  assert run(mv(2.2, 1.2)) == pytest.approx(k, rel=1e-3)               # 0.50 m outside: all of it, never past the model
+  assert run(mv(1.78, 1.62)) == biased                                 # 0.08 m outside: within the deadband
+  assert run(mv(1.9, 1.5)) == pytest.approx(biased + 0.5 * (k - biased), rel=1e-3)   # 0.20 m outside: half (0.10-0.30 since 2026-12-30)
+  assert run(mv(2.0, 1.4)) == pytest.approx(k, rel=1e-3)               # 0.30 m outside: all of it
+  assert run(mv(2.2, 1.2)) == pytest.approx(k, rel=1e-3)               # 0.50 m outside: never past the model
   assert run(mv(2.6, 0.8)) == pytest.approx(k, rel=1e-3)
   assert run(mv(2.2, 1.2), allowed=False) == biased                    # driver steering / blinker
   assert run(mv(2.2, 1.2, p_right=0.4)) == biased                      # outside line not trusted, no width remembered
@@ -181,3 +182,26 @@ def test_outside_relief_uses_the_outside_line_with_a_remembered_width():
   for _ in range(int(12.0 / DT)):
     out = r.update(biased, k, v, mv(2.4, 1.2, p_left=0.35), True)      # the remembered width expires
   assert out == pytest.approx(biased, rel=1e-3)
+
+
+def test_outward_keep_takes_the_bias_back_as_the_model_asks_more():
+  # owner 2026-12-30 20:19: 91 km/h, the model asked 1.6 m/s^2, 85 % was sent and the car sat 0.12-0.19 m outside
+  from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.big_model_centering import outward_keep
+  for kph in (40., 60., 79., 91., 110.):
+    v = kph * KPH
+    for a in (0.0, 0.3, 0.8):
+      assert outward_keep(a / v ** 2, v) == 1.0                          # straights and gentle curves: as before, any speed
+    assert outward_keep(2.4 / v ** 2, v) == 0.0 and outward_keep(-3.1 / v ** 2, v) == 0.0   # a firm request: the model's own
+  v = 91 * KPH
+  assert outward_keep(1.6 / v ** 2, v) == pytest.approx(0.70)             # 15.5 % -> 10.9 %
+  assert outward_keep(-1.2 / v ** 2, v) == pytest.approx(0.85)            # either direction
+  v = 85 * KPH
+  assert outward_keep(1.6 / v ** 2, v) == pytest.approx(0.85)             # fading in from 80 km/h
+  v = 60 * KPH
+  assert outward_keep(1.6 / v ** 2, v) == 1.0 and outward_keep(1.8 / v ** 2, v) == 1.0   # below 80 km/h unchanged up to 1.8
+  assert outward_keep(2.1 / v ** 2, v) == pytest.approx(0.5)
+  prev = 1.0
+  for i in range(0, 320):                                                # no step anywhere
+    k = outward_keep(i * 0.01 / v ** 2, v)
+    assert prev - 0.02 <= k <= prev
+    prev = k
