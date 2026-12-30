@@ -77,3 +77,18 @@ def test_not_after_the_drivers_own_gas():
   engage(g, 50.0, -0.2, 20)
   running(g, 50.0, 0.0, 30, gas=True)                         # the driver accelerates himself
   assert running(g, 52.0, 0.8, 5) == [0.8] * 5                # gas released: the system carries on, no dip
+
+
+def test_a_raised_set_speed_while_holding_speed_starts_on_the_same_curve():
+  # owner 2026-12-30, route 000000bc 20:52:39: 70 -> 75 at 63 km/h, the request went +0.02 -> +0.11 -> +0.20 in 0.2 s
+  g = EngageGasOnset()
+  engage(g, 63.0, 0.0, 5)
+  for a in (0.02, -0.01, 0.02, 0.03, 0.02) * 20:                       # holding speed: the ripple passes (a zero crossing starts at 0 for one cycle, as before)
+    assert min(a, 0.0) <= g.update(a, cs(63.0), False, True) <= max(a, 0.0)
+  for _ in range(30):                                                  # settled a little above zero
+    g.update(0.02, cs(63.0), False, True)
+  out = [g.update(0.30, cs(63.0), False, True) for _ in range(60)]     # the set speed is raised
+  at = lambda t: out[round(t / DT_CTRL)]
+  assert at(0.0) == pytest.approx(0.02) and at(0.1) == pytest.approx(0.07, abs=0.01) and at(0.2) == pytest.approx(0.22, abs=0.02)   # the curve on top of what was asked
+  assert out[-1] == 0.30 and all(b >= a for a, b in zip(out, out[1:], strict=False))
+  assert g.update(0.8, cs(63.0), False, True) == 0.8                   # already accelerating: not capped again

@@ -55,18 +55,30 @@ def test_normal_and_sport_latch_one_constant_decel_by_the_gap():
   assert cd.decel(NORMAL, v - 4 * KPH, v - 15 * KPH, 0.0) == pytest.approx(-11 * KPH / 3.5)  # ... another press: relatched
 
 
-def test_eco_is_by_speed_only_and_coasts_from_70():
+def test_eco_is_by_speed_only_a_different_rate_at_each_speed():
   cd = CruiseDecel()
   for gap in (5, 20, 50):                                                           # however many presses
-    assert cd.decel(ECO, 80 * KPH, (80 - gap) * KPH, 0.0) == pytest.approx(coast_accel(0.0))   # -0.30 on the flat
-  assert cd.decel(ECO, 80 * KPH, 60 * KPH, 0.03) == pytest.approx(coast_accel(0.03))           # pitch-aware
+    assert cd.decel(ECO, 80 * KPH, (80 - gap) * KPH, 0.0) == pytest.approx(-0.30, abs=2e-3)
+  for pitch in (0.03, -0.04, None):                                                 # below 95 km/h the slope does not matter (dpcr 2026-11-05)
+    assert cd.decel(ECO, 90 * KPH, 60 * KPH, pitch) == pytest.approx(-0.30, abs=2e-3)
+    assert cd.decel(ECO, 70 * KPH, 50 * KPH, pitch) == pytest.approx(-0.35, abs=2e-3)
   assert cd.decel(ECO, 60 * KPH, 40 * KPH, 0.0) == pytest.approx(-0.40, abs=2e-3)
+  # from 40 km/h down exactly what it was (owner 2026-12-30: "do not touch the present stops below 40")
   assert cd.decel(ECO, 45 * KPH, 20 * KPH, 0.0) == pytest.approx(-0.45, abs=5e-3)
+  assert cd.decel(ECO, 40 * KPH, 0.0, 0.0) == pytest.approx(-0.467, abs=2e-3)
   assert cd.decel(ECO, 30 * KPH, 10 * KPH, 0.0) == pytest.approx(-0.50, abs=2e-3)
   assert cd.decel(ECO, 15 * KPH, 0.0, 0.0) == pytest.approx(-0.42, abs=5e-3)                     # eases towards a stop
-  assert cd.decel(ECO, 80 * KPH, 60 * KPH, -0.04) == pytest.approx(coast_accel(-0.04)) == pytest.approx(-0.074, abs=1e-3)  # a descent
-  assert cd.decel(ECO, 80 * KPH, 30 * KPH, -0.04) == pytest.approx(-0.30)           # set <= 30: never gentler than flat
-  assert cd.decel(ECO, 80 * KPH, 60 * KPH, None) == pytest.approx(-0.26, abs=1e-2)  # no pitch: the fallback table
+
+
+def test_fast_the_throttle_is_eased_not_lifted_in_every_mode():
+  for profile in (ECO, NORMAL, SPORT):
+    cd = CruiseDecel()
+    assert cd.decel(profile, 110 * KPH, 105 * KPH, 0.0) == pytest.approx(0.5 * coast_accel(0.0))   # -0.15 on the flat
+    assert cd.decel(profile, 110 * KPH, 105 * KPH, 0.03) == pytest.approx(0.5 * coast_accel(0.03))  # pitch-aware
+    assert cd.decel(profile, 110 * KPH, 105 * KPH, None) == pytest.approx(-0.15)                   # no pitch: the table
+  cd = CruiseDecel()
+  assert cd.decel(NORMAL, 94 * KPH, 89 * KPH, 0.0) == pytest.approx(-0.50)                         # below 95 km/h as before
+  assert -0.50 < CruiseDecel().decel(NORMAL, 97.5 * KPH, 92 * KPH, 0.0) < -0.15                    # blended in between
 
 
 def test_closed_loop_lands_on_the_set_speed_without_overshoot():
@@ -76,7 +88,7 @@ def test_closed_loop_lands_on_the_set_speed_without_overshoot():
     assert max(abs(b - a) for a, b in zip(acc, acc[1:], strict=False)) <= 1.2 * 0.05 + 1e-9    # the planner's jerk limit
   assert drive(NORMAL, 80 * KPH, 65 * KPH)[1] == pytest.approx(-1.19, abs=1e-2)
   assert drive(NORMAL, 80 * KPH, 75 * KPH)[1] == pytest.approx(-0.50, abs=1e-2)
-  assert drive(ECO, 80 * KPH, 75 * KPH)[1] == pytest.approx(-0.30, abs=1e-2)
+  assert drive(ECO, 80 * KPH, 75 * KPH)[1] == pytest.approx(-0.31, abs=2e-2)   # -0.30 at 80 km/h, -0.325 at 75
 
 
 def test_without_a_drive_mode_the_closed_loop_is_the_stock_one():
