@@ -164,11 +164,31 @@ REL_LEAD_T_FIRM = 0.50       # s, the same for a firm hold (REL1_A_NONE or firme
 # timing that went wrong that day has been reworked since (REL_LEAD_T by the car's own decel, two parts).
 EASE_FRAC = 0.10             # share of the held command taken off below 5 kph
 EASE_RATE = 0.4              # m/s^3
+# Owner 2026-12-30, bookmark 20:14:12 (route 000000bb, 1601717f9): "the stop jolted". Held command -0.60, eased to
+# -0.54; the release reached A_END at 1.2 kph, 0.46 s before the car stood, and the car was still slowing at -0.72 ..
+# -0.55 as it stood. All 158 stops of the tncrb routes since 12-18, by the time between the command reaching A_END and
+# the car standing, with the decel over the last 0.35 s of rolling (speed slope) and the time from 2 kph to standing:
+#   under 0.3 s (53)   -0.70, 81 % firmer than -0.5, 0.7 s        0.7 - 1.0 s (11)   -0.29,  9 %, 1.0 s
+#   0.3 - 0.5 s (29)   -0.59, 79 %,                0.8 s        1.0 - 1.5 s (13)   -0.24,  0 %, 1.3 s (begins to roll)
+#   0.5 - 0.7 s (11)   -0.37, 27 %,                0.8 s
+# The brake follows a release about 0.6 s late at these speeds (what the car does at 0.8 - 3.5 kph fits the command
+# of 0.6 s earlier best), so the command has to be at A_END 0.5 - 0.8 s before the stop. REL_LEAD_T less REL_T is
+# 0.48 s. That was enough while the held command was -1.0 or so: its brake lets go, the car slows less and takes
+# longer than estimated (12-24 / 12-25: 0.7 - 0.9 s, 45 % firm). Since the low-speed changes of 12-29 the holds are
+# light (-0.5 .. -0.75), the release is a small step, the car keeps its decel and stands when estimated: 0.40 s on
+# the fifteen stops of 12-30, eleven of them firm. So a light hold is released earlier, by its depth: REL_LEAD_T_LIGHT
+# from REL_LIGHT_A on lighter (A_END reached 0.65 s ahead), REL_LEAD_T as before at REL1_A_FULL, in proportion between;
+# the first, small part keeps its distance ahead of that. A held command of REL1_A_FULL or firmer is released exactly
+# as before. Replay of the 158 stops (logged speed and decel): the 81 firm holds identical; the 77 lighter ones reach
+# A_END 0.72 s before the stand (median) instead of 0.51 s, 12-30's fifteen 0.48 - 0.86 s instead of 0.25 - 0.56 s;
+# the command is never firmer than before at any moment.
+REL_LEAD_T_LIGHT = 0.85      # s, for a held command of REL_LIGHT_A or lighter
+REL_LIGHT_A = -0.80          # m/s^2
 
 
 def rel_lead_time(cmd: float) -> float:
   """s before the car would stand that the release is commanded, for this held command"""
-  return float(np.interp(cmd, [REL1_A_NONE, REL1_A_FULL], [REL_LEAD_T_FIRM, REL_LEAD_T]))
+  return float(np.interp(cmd, [REL1_A_NONE, REL1_A_FULL, REL_LIGHT_A], [REL_LEAD_T_FIRM, REL_LEAD_T, REL_LEAD_T_LIGHT]))
 
 
 class StopEndHold:
@@ -219,11 +239,13 @@ class StopEndHold:
       self.cmd = min(self.cmd + EASE_RATE * DT_CTRL, max(self.a0 * (1.0 - EASE_FRAC), self.cmd), max(A_END, self.cmd))
     decel = max(-a_ego, REL_MIN_DECEL)
     if self.rel_rate == 0.0 and self.cmd < A_END and not standstill:
-      if v_ego <= rel_lead_time(self.a0) * decel:  # the car stands within the lead time at its present decel: the rest of the way
+      lead_t = rel_lead_time(self.a0)
+      if v_ego <= lead_t * decel:  # the car stands within the lead time at its present decel: the rest of the way
         self.rel_rate = (A_END - self.cmd) / REL_T
-      elif self.rel1 is None and v_ego <= REL1_LEAD_T * decel:  # within REL1_LEAD_T: the first, small part
+      elif self.rel1 is None and v_ego <= (REL1_LEAD_T + max(lead_t - REL_LEAD_T, 0.0)) * decel:  # the first, small part: as much ahead of the rest as before
         self.rel1_frac = REL1_FRAC * float(np.interp(self.cmd, [REL1_A_NONE, REL1_A_FULL], [0.0, 1.0]))
-        self.rel1 = self.cmd + self.rel1_frac * (A_END - self.cmd)
+        base = max(self.cmd, self.a0 * (1.0 - EASE_FRAC))  # from where the ease below 5 kph ends, should it still be on its way
+        self.rel1 = base + self.rel1_frac * (A_END - base)
     if self.rel_rate > 0.0:
       self.cmd = min(A_END, self.cmd + self.rel_rate * DT_CTRL)
     elif self.rel1 is not None and not standstill:

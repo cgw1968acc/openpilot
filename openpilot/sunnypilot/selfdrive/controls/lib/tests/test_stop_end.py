@@ -51,11 +51,13 @@ def test_a_light_hold_is_released_in_two_steps_and_flat_through_the_stop():
     out.append((v, run(h, -2.0 if v < 1.0 * KPH else -0.9, v, a_ego=-0.9)))   # the stock stopping ramp asks for more at the end
     v -= 0.9 * DT_CTRL
   first = next(i for i, (_, c) in enumerate(out) if c > -0.9)
-  assert out[first][0] == pytest.approx(REL1_LEAD_T * 0.9, abs=0.02)              # "ease a little" 1.0 s ahead
+  lead = se.rel_lead_time(-0.9)   # a hold lighter than -1.0 is released a little earlier (2026-12-30)
+  assert REL_LEAD_T < lead < se.REL_LEAD_T_LIGHT
+  assert out[first][0] == pytest.approx((REL1_LEAD_T + lead - REL_LEAD_T) * 0.9, abs=0.02)   # "ease a little", as much ahead of the rest as before
   cmds = [c for _, c in out]
   assert all(b >= a for a, b in zip(cmds, cmds[1:]))                             # only ever released
   mid = -0.9 + REL1_FRAC * (A_END + 0.9)
-  second = next(i for i, (v, _) in enumerate(out) if v <= REL_LEAD_T * 0.9)       # then the rest 0.68 s ahead
+  second = next(i for i, (v, _) in enumerate(out) if v <= lead * 0.9)   # then the rest
   n1 = int(REL1_T / DT_CTRL) + 1
   assert first + n1 < second                                                     # the first part is complete before it
   assert cmds[first + n1:second] == [pytest.approx(mid)] * (second - first - n1)
@@ -87,6 +89,24 @@ def test_the_release_follows_the_decel_the_car_has():
         got = v
       v -= 0.002
     assert got == pytest.approx(min(v_rel, 4.99 * KPH), abs=0.01)
+
+
+def test_a_light_hold_is_released_earlier_by_its_depth():
+  # owner 2026-12-30 20:14: held -0.60, the release reached A_END 0.46 s before the car stood and it stood still braking firmly
+  assert se.rel_lead_time(-1.0) == REL_LEAD_T and se.rel_lead_time(-1.2) == se.REL_LEAD_T_FIRM   # as before
+  assert se.rel_lead_time(-0.9) == pytest.approx((REL_LEAD_T + se.REL_LEAD_T_LIGHT) / 2)
+  for held in (-0.8, -0.6, -0.45):
+    assert se.rel_lead_time(held) == se.REL_LEAD_T_LIGHT
+    h = StopEndHold()
+    v, got, cmds = 4.99 * KPH, None, []
+    while v > 0.:
+      cmds.append(run(h, held, v, a_ego=-0.75))
+      if got is None and h.rel_rate > 0.:
+        got = v
+      v -= 0.75 * DT_CTRL
+    assert got == pytest.approx(0.75 * se.REL_LEAD_T_LIGHT, abs=0.01)
+    assert all(b >= a for a, b in zip(cmds, cmds[1:])) and cmds[-1] == A_END     # only ever released, A_END through the stop
+    assert cmds[-int(0.6 / DT_CTRL)] == A_END                                    # and there 0.6 s before the car stands
 
 
 def test_holding_force_is_built_slowly_after_one_second_standing():
