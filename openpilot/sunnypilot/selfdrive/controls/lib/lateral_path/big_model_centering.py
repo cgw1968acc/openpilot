@@ -46,11 +46,20 @@ TIGHT_V_V = [1.0, 0.0]
 
 MIN_PROB = 0.7           # a lane line that is trusted
 WIDTH_RANGE = (2.8, 4.2)  # m
-CURVE_A_BP = [0.5, 0.8]  # m/s^2: no position feedback on straights and gentle bends, full from 0.8
+# Owner 2026-12-30, bookmark 22:38:58 (route 000000bf, Lebowski, 77 km/h, a left bend asking 0.45-0.76 m/s^2): "it
+# went towards the inside line - why did the centring seem to be off there?" The camera sat 0.10-0.16 m inside for
+# 10 s (left line at 1.38-1.48 m) and nothing acted: the request was below CURVE_A_BP (0.5-0.8, a share of 0.33),
+# the speed was at the end of V_BP (60-80, a share of 0.15), the offset inside DEADBAND (0.20), and StraightCentre
+# was fading out too (70-80 km/h, 0.3-0.6 m/s^2). And a050b5174 the evening before had made the OUTSIDE side act from
+# 0.10 m and taken bias out of the firm requests without a counterpart here: routes be / bf (the first with it), inside
+# offset (median, left / right): 70-80 km/h 0.5-0.8 m/s^2 +0.08 / +0.08 m, 60-70 km/h 1.3-2.5 +0.14 / +0.14,
+# 50-60 km/h 1.3-2.5 +0.09 / +0.21; from 80 km/h -0.04 .. +0.04 (centred). So the inside side gets the same reach as
+# the outside one: from 0.10 m, from where StraightCentre lets go (0.3-0.6 m/s^2), and up to 80 km/h (fading to 90).
+CURVE_A_BP = [0.3, 0.6]  # m/s^2: no position feedback on straights (StraightCentre's part), full from 0.6
 CURVE_A_V = [0.0, 1.0]
-V_BP = [25. * CV.KPH_TO_MS, 30. * CV.KPH_TO_MS, 60. * CV.KPH_TO_MS, 80. * CV.KPH_TO_MS]
+V_BP = [25. * CV.KPH_TO_MS, 30. * CV.KPH_TO_MS, 80. * CV.KPH_TO_MS, 90. * CV.KPH_TO_MS]
 V_V = [0.0, 1.0, 1.0, 0.0]
-DEADBAND = 0.20          # m towards the inside that is left alone
+DEADBAND = 0.10          # m towards the inside that is left alone (as RELIEF_BP[0] on the outside)
 HOLD_T = 0.5             # s the conditions must have held
 TAU = 0.6                # s, in and out
 

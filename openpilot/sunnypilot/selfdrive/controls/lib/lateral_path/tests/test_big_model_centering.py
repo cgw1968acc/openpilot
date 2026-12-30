@@ -87,18 +87,29 @@ def test_inside_line_alone_with_the_remembered_lane_width():
   p = InsidePullOut(DT)
   settle(p, 0.0, v, mv(1.55, 1.55), t=3.0)                             # straight, both lines: 3.1 m lane remembered
   out = settle(p, k, v, mv(0.75, 2.4, p_right=0.4), t=4.0)             # outside line lost, 0.8 m inside by the left line
-  assert out * v ** 2 == pytest.approx(-1.6 + GAIN * (0.8 - DEADBAND), abs=0.01)
+  assert out * v ** 2 == pytest.approx(-1.6 + min(GAIN * (0.8 - DEADBAND), 0.25 * 1.6), abs=0.01)   # at the 25 % cap
   out = settle(p, k, v, mv(0.75, 2.4, p_right=0.4), t=WIDTH_KEEP_T)    # the width is too old by now: fades out
   assert out == pytest.approx(k, rel=1e-3)
   # the same in a right curve with the right line; the OUTSIDE line alone is never used
   p = InsidePullOut(DT)
   settle(p, 0.0, v, mv(1.55, 1.55), t=3.0)
   out = settle(p, -k, v, mv(2.4, 0.75, p_left=0.4), t=4.0)
-  assert out * v ** 2 == pytest.approx(1.6 - GAIN * (0.8 - DEADBAND), abs=0.01)
+  assert out * v ** 2 == pytest.approx(1.6 - min(GAIN * (0.8 - DEADBAND), 0.25 * 1.6), abs=0.01)
   p = InsidePullOut(DT)
   settle(p, 0.0, v, mv(1.55, 1.55), t=3.0)
   assert settle(p, k, v, mv(0.75, 2.4, p_left=0.4), t=4.0) == k        # left curve, only the right line seen
   assert settle(p, k, v, mv(1.5, 2.4, p_right=0.4), t=4.0) == k        # inside line alone, car centred: untouched
+
+
+def test_a_gentle_fast_bend_is_covered_too():
+  # owner 2026-12-30, bookmark 22:38:58: 77 km/h, a left bend asking 0.6 m/s^2, the camera 0.16 m inside for 10 s
+  v = 77 * KPH
+  k = -0.6 / v ** 2
+  out = settle(InsidePullOut(DT), k, v, mv(1.40, 1.72))
+  assert out * v ** 2 == pytest.approx(-0.6 + GAIN * (0.16 - DEADBAND), abs=0.005)
+  assert settle(InsidePullOut(DT), k, v, mv(1.47, 1.65)) == pytest.approx(k)                 # 0.09 m: inside the dead band
+  assert settle(InsidePullOut(DT), -0.2 / v ** 2, v, mv(1.40, 1.72)) == pytest.approx(-0.2 / v ** 2)   # a straight: not its part
+  assert settle(InsidePullOut(DT), -0.6 / (95 * KPH) ** 2, 95 * KPH, mv(1.40, 1.72)) == pytest.approx(-0.6 / (95 * KPH) ** 2)  # fast: none
 
 
 def test_straight_centre_pulls_towards_the_lane_centre_in_proportion():
