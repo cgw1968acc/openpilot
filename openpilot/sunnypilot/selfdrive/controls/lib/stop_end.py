@@ -435,13 +435,20 @@ MID_A_FULL = -0.40           # m/s^2
 LOW_GIVE = 0.15              # share of the command added at 13 - 9 kph
 LOW_GIVE_BP = [5.0 / 3.6, 7.0 / 3.6, 9.0 / 3.6, 13.0 / 3.6, 17.0 / 3.6, 20.0 / 3.6]   # m/s
 LOW_GIVE_V = [0.0, 0.5, 1.0, 1.0, 0.45, 0.0]
+# Owner 2026-12-30, bookmark 20:59:27 (route 000000bc, a red light with no lead from 62 kph): "the middle and the end
+# are too heavy again and only the tail is released - more linear, smoother." The plan asked -2.05 from 14 to 7 kph and
+# this share made -2.35 .. -2.39 of it. A firm brake does not have the gap the share was measured for: what the Cross
+# gives of the sent brake at 9 - 13 kph, 158 stops since 12-18, by the depth sent: 0.79 - 0.82 up to -1.4, 0.84 at
+# -1.4 .. -1.8, 0.93 beyond -1.8 (20:59 itself: 0.85 - 0.95). So the share fades with the depth of the request: all of
+# it up to LOW_GIVE_A[1], none from LOW_GIVE_A[0].
+LOW_GIVE_A = [-2.0, -1.5]    # m/s^2 asked: none of the share .. all of it
 
 
 def mid_brake_add(accel: float, v_ego: float) -> float:
   if accel >= MID_A_NONE or v_ego >= MID_V_BP[-1]:
     return accel
   w_a = min(1.0, (MID_A_NONE - accel) / (MID_A_NONE - MID_A_FULL))
-  give = LOW_GIVE * float(np.interp(v_ego, LOW_GIVE_BP, LOW_GIVE_V)) * w_a
+  give = LOW_GIVE * float(np.interp(v_ego, LOW_GIVE_BP, LOW_GIVE_V)) * w_a * float(np.interp(accel, LOW_GIVE_A, [0.0, 1.0]))
   return accel * (1.0 + give) - float(np.interp(v_ego, MID_V_BP, MID_V_D)) * w_a
 
 

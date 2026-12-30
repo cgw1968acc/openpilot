@@ -532,3 +532,19 @@ def test_glide_counts_what_a_rolling_lead_still_travels():
   for _ in range(100):
     out = g.update(-0.9, 10 * KPH, 8.0, 2.0)               # the lead rolls on 1.33 m: the stop would end 4.5 m back
   assert out is not None and g.armed
+
+
+
+def test_the_low_speed_share_fades_for_a_firm_request():
+  m = stop_end.mid_brake_add    # owner 2026-12-30 20:59: -2.05 asked at 14 - 7 kph became -2.37
+  v = 11.0 * KPH
+  base = lambda a: a - (stop_end.LOW_MORE - stop_end.LOW_EASE)
+  assert m(-1.0, v) == pytest.approx(base(-1.0 * (1 + stop_end.LOW_GIVE)))      # an ordinary stop: as before
+  assert m(-1.5, v) == pytest.approx(base(-1.5 * (1 + stop_end.LOW_GIVE)))
+  assert m(-2.05, v) == pytest.approx(base(-2.05))                                # firm: the request itself
+  assert m(-1.75, v) == pytest.approx(base(-1.75 * (1 + stop_end.LOW_GIVE / 2)))
+  prev = 0.0
+  for i in range(10, 300):                                                        # firmer in never gives lighter out
+    out = m(-i * 0.01, v)
+    assert out <= prev + 1e-9
+    prev = out

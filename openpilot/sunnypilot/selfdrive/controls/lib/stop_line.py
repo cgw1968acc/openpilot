@@ -52,6 +52,12 @@ V_STAND = 0.3       # m/s
 HOLD_A = -0.1       # m/s^2 while standing at the aim
 HOLD_GO = 3.0       # m beyond the remembered point the model's plan must reach before the hold ends
 ADD_V_BP = [12.0 / 3.6, 15.0 / 3.6]  # m/s: below the first the candidate is not lowered any further, see update()
+# Owner 2026-12-30, bookmark 20:59:27 (route 000000bc): the car came down to 1.1 kph, the brake was let go and it
+# rolled on at 2 kph for two more seconds before it stood - a stop in two stages. The hold above only begins under
+# V_STAND (0.3 m/s = 1.08 kph); a car that arrives at the aim a little faster than that got the model's own request
+# again, and the model rolls on to its own point. So the same hold also begins while the car is still rolling, once
+# it is within ROOM_MIN of the aim and slower than V_ARRIVE.
+V_ARRIVE = 0.8      # m/s (2.9 kph)
 
 
 class StopLine:
@@ -117,6 +123,8 @@ class StopLine:
     if not self.planned or (lead_gap is not None and lead_gap < ahead + LEAD_FAR):
       self._ease()
       return a_model + self.extra, should_stop
+    if room <= ROOM_MIN and v_ego < V_ARRIVE and self.plan_end <= ahead + HOLD_GO:
+      return min(a_model + self.extra, HOLD_A), True  # arriving at the aim: stop here, do not roll on to the model's point
     need = -v_ego ** 2 / (2.0 * max(room, ROOM_MIN))
     target = float(np.clip(need - a_model, -EXTRA_MAX * w, 0.0))
     add_rate = RATE * float(np.interp(v_ego, ADD_V_BP, [0.0, 1.0]))  # close to the stop: what is there stays or eases

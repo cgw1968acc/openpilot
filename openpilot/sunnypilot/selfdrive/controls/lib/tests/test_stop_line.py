@@ -127,3 +127,19 @@ def test_close_to_the_stop_the_request_is_not_lowered_any_further():
   s.odo = s.stop_pos - 30.0                                            # room again: it still eases at the full rate
   b, _ = s.update(-0.5, False, 10 * KPH, model(30.0), False, None)
   assert b - (-0.5 + s.extra) == 0 and s.extra > on
+
+
+
+def test_arriving_at_the_aim_still_rolling_it_stops_there():
+  # owner 2026-12-30 20:59: down to 1.1 kph at the aim, then let go and rolled on at 2 kph for two seconds
+  s = sl.StopLine(DT)
+  approach(s, 10 * KPH, 9.0, -0.6, n=20)                       # the point is learned from farther out
+  v = 2.0 * KPH
+  s.odo = s.stop_pos - sl.LINE_MARGIN - 0.3                    # 0.3 m before the aim, still rolling
+  a, ss = s.update(-0.05, False, v, model(2.3), False, None)
+  assert ss is True and a <= sl.HOLD_A
+  s.odo = s.stop_pos - sl.LINE_MARGIN - 1.5                    # still 1.5 m to go: not yet
+  assert s.update(-0.05, False, v, model(3.5), False, None)[1] is False
+  s.odo = s.stop_pos - sl.LINE_MARGIN - 0.3
+  assert s.update(-0.05, False, 5.0 * KPH, model(2.3), False, None)[1] is False     # too fast to be arriving
+  assert s.update(0.3, False, v, model(None, end=40.0), False, None)[1] is False    # the model drives on (green)
