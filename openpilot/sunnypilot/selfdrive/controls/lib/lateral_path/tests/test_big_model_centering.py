@@ -222,7 +222,7 @@ def test_inside_lean_only_around_55_on_the_dash_and_only_in_curves():
   from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.big_model_centering import inside_lean, LEAN_FRAC
   true = lambda dial: (dial - 2.23) / 1.0677 * KPH
   k = lambda a, v: a / v ** 2
-  assert inside_lean(k(1.5, true(55)), true(55)) == pytest.approx(LEAN_FRAC, abs=1e-3) == pytest.approx(0.03, abs=1e-3)
+  assert inside_lean(k(1.5, true(55)), true(55)) == pytest.approx(LEAN_FRAC, abs=1e-3) == pytest.approx(0.01, abs=1e-3)
   assert inside_lean(k(-2.6, true(55)), true(55)) == pytest.approx(LEAN_FRAC, abs=1e-3)      # either direction, firm too
   for dial in (30, 40, 50, 60, 70, 90, 110):                                               # every other speed: none
     assert inside_lean(k(1.5, true(dial)), true(dial)) == pytest.approx(0.0, abs=2.5e-3)
