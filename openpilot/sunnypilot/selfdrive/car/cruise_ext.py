@@ -73,10 +73,16 @@ SHORT_MINUS_ZERO_FROM_DIAL_KPH = 30.  # the set number: one short - from here or
 #   - a step of 3 or more, or one against the press direction, is the PCM's long press: counting stops;
 #   - a later step that lands ON a multiple of 5 could be a tap or the PCM lining up for its long press. It waits:
 #     another tap step or the release confirms it, a long-press step discards it.
-# The first tap is left to the release exactly as before, so a single short press and a long press are unchanged;
-# from the second tap on each one moves the target at once.
+# Every tap moves the target as the PCM counts it, the first one too (owner 2026-12-30: "the first press has to show
+# at once, or my ordinary single press reacts late") - about 0.1 s after the press instead of at the release of the
+# stretched bit, 0.45 s or more. That is safe because the two cases are apart in time: the first step of a tap comes
+# 0.10 s after the bit (99 % within 0.22 s, 3,271 presses), the first step of a hold - the PCM lining up - not before
+# 0.53 s (449 holds). So a first step inside TAP_FIRST_T is a tap; a later first step that lands on a multiple of 5
+# waits like any other. A press the PCM does not answer (its number at a limit) is still applied at the release.
 TAP_STEP_MAX = 2      # cluster units: the largest step that is still one tap
 TAP_GRID = 5          # the PCM's long press lines its number up on multiples of this
+TAP_FIRST_T = 0.35    # s from the press: a first step this early is a tap, the PCM's long press starts at 0.53 s or later
+TAP_DT = 0.01         # s, the set speed runs with card at 100 Hz
 
 
 class PcmTapCounter:
@@ -87,14 +93,17 @@ class PcmTapCounter:
     self.pending = 0     # a step that may be the PCM lining up for a long press
     self.long = False    # the PCM is in its long press
     self.applied = 0     # taps already put on the target
+    self.frames = 0      # cycles since the press
 
   def start(self, button: int, dial: int) -> None:
     self.button, self.dial, self.taps, self.pending, self.long, self.applied = button, dial, 0, 0, False, 0
+    self.frames = 0
 
   def stop(self) -> None:
     self.button = None
 
   def update(self, dial: int, sign: int) -> None:
+    self.frames += 1
     step = (dial - self.dial) * sign
     self.dial = dial
     if step == 0 or self.long:
@@ -102,9 +111,10 @@ class PcmTapCounter:
     if step < 0 or step > TAP_STEP_MAX:
       self.long, self.pending = True, 0
       return
+    early_first = self.taps == 0 and self.pending == 0 and self.frames * TAP_DT <= TAP_FIRST_T
     self.taps += self.pending
     self.pending = 0
-    if self.taps >= 1 and dial % TAP_GRID == 0:
+    if dial % TAP_GRID == 0 and not early_first:
       self.pending = 1
     else:
       self.taps += 1
@@ -121,8 +131,8 @@ class PcmTapCounter:
 
   @property
   def due(self) -> int:
-    """taps that may be put on the target now: none until there are two"""
-    return max(0, (self.taps if self.taps >= 2 else 0) - self.applied)
+    """taps not yet put on the target"""
+    return max(0, self.taps - self.applied)
 
 
 def toyota_dial_from_canonical(kph: float) -> float:
@@ -428,7 +438,7 @@ class VCruiseHelperSP:
 
   def _count_pcm_taps_sp(self, CS, is_metric: bool) -> None:
     """Quick taps reach us as one long assertion of the stalk bit; the PCM counts each of them on its own number
-    (PcmTapCounter). Follow that number while + or - is asserted and apply the taps from the second one on."""
+    (PcmTapCounter). Follow that number while + or - is asserted and apply each tap as it is counted."""
     taps = self._toyota_taps
     dial = int(round(CS.cruiseState.speedCluster * (CV.MS_TO_KPH if is_metric else CV.MS_TO_MPH)))  # the cluster's own unit
     for b in CS.buttonEvents:

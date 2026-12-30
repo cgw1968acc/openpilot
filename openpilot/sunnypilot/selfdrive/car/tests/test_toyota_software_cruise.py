@@ -391,10 +391,38 @@ class TestToyotaRapidTaps(TestToyotaSoftwareCruise):
     """route 0000000c: - three times, PCM steps at 0.13 / 0.46 / 0.75 s, the bit stayed up 1.2 s: used to do nothing"""
     self.park_ceiling()
     seen = self.burst(ButtonType.decelCruise, {13: 127., 46: 126., 75: 124.}, 120)
-    self.assertEqual(seen[40], 86.)        # one tap so far: left to the release, as a single press always was
-    self.assertEqual(seen[50], 80.)        # the second tap: both are applied at once (86 -> 85 -> 80)
-    self.assertEqual(seen[80], 75.)        # the third as the PCM counts it
+    self.assertEqual(seen[10], 86.)
+    self.assertEqual(seen[15], 85.)        # the first tap as the PCM counts it, 0.13 s after the press (86 -> 85)
+    self.assertEqual(seen[50], 80.)        # the second
+    self.assertEqual(seen[80], 75.)        # the third
     self.assertEqual(seen[-1], 75.)        # the release adds nothing
+
+  def test_a_single_press_shows_as_soon_as_the_pcm_counts_it(self):
+    """owner 2026-12-30: the first press must show at once; it used to wait for the release of the stretched bit"""
+    self.setUp()
+    self.pcm_kph, self.pcm_dial_kph = toyota_canonical_from_dial(80.) * 1.021, 80.
+    self.engage_with_set()
+    self.pcm_kph, self.pcm_dial_kph = toyota_canonical_from_dial(120.) * 1.021, 120.
+    self.step(n=3)
+    seen = self.burst(ButtonType.accelCruise, {10: 121.}, 46)
+    self.assertEqual(seen[8], 80.)
+    self.assertEqual(seen[10], 85.)        # 0.1 s after the press, the bit is still up for another 0.35 s
+    self.assertEqual(seen[-1], 85.)        # the release does not count it again
+
+  def test_three_plus_taps_inside_a_second_from_80(self):
+    self.setUp()
+    self.pcm_kph, self.pcm_dial_kph = toyota_canonical_from_dial(80.) * 1.021, 80.
+    self.engage_with_set()
+    self.pcm_kph, self.pcm_dial_kph = toyota_canonical_from_dial(120.) * 1.021, 120.
+    self.step(n=3)
+    seen = self.burst(ButtonType.accelCruise, {8: 121., 48: 122., 97: 123.}, 136)   # route 00000035
+    self.assertEqual([seen[20], seen[60], seen[100], seen[-1]], [85., 90., 95., 95.])
+
+  def test_a_press_the_pcm_does_not_answer_still_counts_at_the_release(self):
+    self.park_ceiling()
+    seen = self.burst(ButtonType.decelCruise, {}, 46)
+    self.assertEqual(seen[-2], 86.)
+    self.assertEqual(seen[-1], 85.)
 
   def test_four_plus_taps_at_four_a_second(self):
     self.park_ceiling()
@@ -409,13 +437,13 @@ class TestToyotaRapidTaps(TestToyotaSoftwareCruise):
   def test_a_tap_that_lands_on_a_multiple_of_five_waits_for_the_next_tap_or_the_release(self):
     self.park_ceiling(127.)
     seen = self.burst(ButtonType.decelCruise, {12: 126., 45: 125.}, 90)   # 125: could be the PCM lining up for a hold
-    self.assertEqual(seen[60], 86.)
+    self.assertEqual(seen[60], 85.)        # the first tap is on the target, the second waits
     self.assertEqual(seen[-1], 80.)        # released with no long-press step: it was a tap
+    self.setUp()
     self.park_ceiling(127.)
-    before = self.helper.v_cruise_cluster_kph
     seen = self.burst(ButtonType.decelCruise, {12: 126., 45: 125., 78: 124.}, 120)
-    self.assertEqual(seen[60], before)
-    self.assertEqual(seen[85], before - 15. + (before % 5 and 5 - before % 5))  # the third tap confirms it
+    self.assertEqual(seen[60], 85.)
+    self.assertEqual(seen[85], 75.)        # the third tap confirms the second: 86 -> 85 -> 80 -> 75
 
   def test_quick_minus_taps_at_a_low_set_number_are_not_a_long_press_to_zero(self):
     self.park_ceiling()
