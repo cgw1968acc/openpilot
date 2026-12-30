@@ -434,16 +434,32 @@ class TestToyotaRapidTaps(TestToyotaSoftwareCruise):
     seen = self.burst(ButtonType.decelCruise, {12: 127., 45: 126.}, 90)
     self.assertEqual(seen[-1], 80.)        # used to count as one press: 85
 
-  def test_a_tap_that_lands_on_a_multiple_of_five_waits_for_the_next_tap_or_the_release(self):
+  def test_a_slow_tap_that_lands_on_a_multiple_of_five_waits_for_the_next_tap_or_the_release(self):
     self.park_ceiling(127.)
-    seen = self.burst(ButtonType.decelCruise, {12: 126., 45: 125.}, 90)   # 125: could be the PCM lining up for a hold
-    self.assertEqual(seen[60], 85.)        # the first tap is on the target, the second waits
+    seen = self.burst(ButtonType.decelCruise, {12: 126., 70: 125.}, 115)   # 125, 0.58 s after the step before: could be the PCM lining up for a hold
+    self.assertEqual(seen[100], 85.)       # the first tap is on the target, the second waits
     self.assertEqual(seen[-1], 80.)        # released with no long-press step: it was a tap
     self.setUp()
     self.park_ceiling(127.)
-    seen = self.burst(ButtonType.decelCruise, {12: 126., 45: 125., 78: 124.}, 120)
-    self.assertEqual(seen[60], 85.)
-    self.assertEqual(seen[85], 75.)        # the third tap confirms the second: 86 -> 85 -> 80 -> 75
+    seen = self.burst(ButtonType.decelCruise, {12: 126., 70: 125., 128: 124.}, 170)
+    self.assertEqual(seen[100], 85.)
+    self.assertEqual(seen[135], 75.)       # the third tap confirms the second: 86 -> 85 -> 80 -> 75
+    self.setUp()
+    self.park_ceiling(127.)
+    seen = self.burst(ButtonType.decelCruise, {12: 126., 70: 125., 142: 120., 214: 115.}, 250)
+    self.assertEqual(seen[-1], 85.)        # it was the PCM lining up: a tap, then a hold that only moves the ceiling
+
+  def test_a_quick_tap_that_lands_on_a_multiple_of_five_counts_at_once(self):
+    """owner 2026-12-30 evening: "take the rate as high as it goes" - every fifth tap used to wait about 0.4 s"""
+    self.park_ceiling(127.)
+    seen = self.burst(ButtonType.decelCruise, {12: 126., 45: 125.}, 90)    # 0.33 s after the step before: no hold fits in there
+    self.assertEqual(seen[40], 85.)
+    self.assertEqual(seen[46], 80.)        # with the PCM's step, not at the next tap or the release
+    self.assertEqual(seen[-1], 80.)
+    self.setUp()
+    self.park_ceiling(128.)
+    seen = self.burst(ButtonType.accelCruise, {10: 129., 30: 130., 50: 131., 70: 132., 90: 133.}, 135)   # five a second, through 130
+    self.assertEqual([seen[11], seen[31], seen[51], seen[71], seen[91], seen[-1]], [90., 95., 100., 105., 110., 110.])
 
   def test_quick_minus_taps_at_a_low_set_number_are_not_a_long_press_to_zero(self):
     self.park_ceiling()

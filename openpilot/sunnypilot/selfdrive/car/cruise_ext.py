@@ -79,9 +79,18 @@ SHORT_MINUS_ZERO_FROM_DIAL_KPH = 30.  # the set number: one short - from here or
 # 0.10 s after the bit (99 % within 0.22 s, 3,271 presses), the first step of a hold - the PCM lining up - not before
 # 0.53 s (449 holds). So a first step inside TAP_FIRST_T is a tap; a later first step that lands on a multiple of 5
 # waits like any other. A press the PCM does not answer (its number at a limit) is still applied at the release.
+# Owner 2026-12-30 evening, after driving it: "good, repeated presses react faster - take the rate as high as it goes."
+# The only wait left on our side was that step ON a multiple of 5: 91 of the 771 steps of 256 recorded bursts (every
+# fifth tap), kept back 0.39 s (median) until the next step or the release. Inside a run of taps it cannot be the PCM
+# lining up: that needs the stalk held 0.53 s, counted from a press that comes after the previous tap's step. So a
+# step within TAP_NEXT_T of the step before it counts at once (92 % of those 91; the rest wait as before). Nothing
+# else is in the way: the cluster number is as early as the PCM's own set speed (0x1D3, median 0.01 s apart), no step
+# of a burst was ever 2, and the PCM itself answers 0.10 s after each press (steps 0.20 s apart at the fast 5 %,
+# i.e. five a second, 0.16 s at the shortest clean ones).
 TAP_STEP_MAX = 2      # cluster units: the largest step that is still one tap
 TAP_GRID = 5          # the PCM's long press lines its number up on multiples of this
 TAP_FIRST_T = 0.35    # s from the press: a first step this early is a tap, the PCM's long press starts at 0.53 s or later
+TAP_NEXT_T = 0.50     # s after the previous step: a step this soon is another tap, also when it lands on a multiple of 5
 TAP_DT = 0.01         # s, the set speed runs with card at 100 Hz
 
 
@@ -94,10 +103,11 @@ class PcmTapCounter:
     self.long = False    # the PCM is in its long press
     self.applied = 0     # taps already put on the target
     self.frames = 0      # cycles since the press
+    self.step_frame: int | None = None   # cycle of the last counted step
 
   def start(self, button: int, dial: int) -> None:
     self.button, self.dial, self.taps, self.pending, self.long, self.applied = button, dial, 0, 0, False, 0
-    self.frames = 0
+    self.frames, self.step_frame = 0, None
 
   def stop(self) -> None:
     self.button = None
@@ -112,9 +122,11 @@ class PcmTapCounter:
       self.long, self.pending = True, 0
       return
     early_first = self.taps == 0 and self.pending == 0 and self.frames * TAP_DT <= TAP_FIRST_T
+    quick = self.step_frame is not None and (self.frames - self.step_frame) * TAP_DT <= TAP_NEXT_T
+    self.step_frame = self.frames
     self.taps += self.pending
     self.pending = 0
-    if dial % TAP_GRID == 0 and not early_first:
+    if dial % TAP_GRID == 0 and not early_first and not quick:
       self.pending = 1
     else:
       self.taps += 1
