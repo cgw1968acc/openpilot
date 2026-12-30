@@ -9,7 +9,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.nnlc.nnlc import NeuralNetworkL
 from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_ext_override import LatControlTorqueExtOverride
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.corrections import LateralPathCorrections
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.curve_bias import apply_curve_outward_bias
-from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.big_model_centering import InsidePullOut, OutsideRelief, StraightCentre, outward_keep, tightness_bias
+from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.big_model_centering import InsidePullOut, OutsideRelief, StraightCentre, inside_lean, outward_keep, tightness_bias
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.model_switch import SmallModelWeight
 from openpilot.sunnypilot.selfdrive.controls.lib.lateral_path.gains import KP_INTERP_TN, get_highway_friction_scale, \
   get_low_speed_ff_gain
@@ -104,6 +104,7 @@ class LatControlTorqueExt(NeuralNetworkLateralControl, LatControlTorqueExtOverri
     lane_changing = self.model_v2 is not None and self.model_v2.meta.laneChangeState != 0
     allowed = in_use and not (CS.steeringPressed or CS.leftBlinker or CS.rightBlinker or lane_changing)
     curvature = self.outside_relief.update(curvature, desired_curvature, CS.vEgo, self.model_v2, allowed)
+    curvature += inside_lean(desired_curvature, CS.vEgo) * desired_curvature  # a little to the inside at 55 on the dash only
     curvature = self.inside_pull_out.update(curvature, CS.vEgo, self.model_v2, allowed)
     return self.straight_centre.update(curvature, CS.vEgo, self.model_v2, allowed)
 

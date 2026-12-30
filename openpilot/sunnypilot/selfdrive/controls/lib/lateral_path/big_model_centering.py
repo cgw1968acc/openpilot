@@ -190,6 +190,23 @@ def outward_keep(model_curvature: float, v_ego: float) -> float:
   return keep * float(np.interp(a, KEEP_FIRM_BP, [1.0, 0.0]))
 
 
+# Owner 2026-12-31: "at 55 km/h pull the centring a little to the inside, not too much, to raise what it can corner;
+# at 55 only, every other speed stays centred." 55 on the dash is 49.4 km/h true (dial = 1.0677 v + 2.23). His bend
+# for this speed (radius 72 m, 12-28) asks 2.6 m/s^2 with the torque at its limit, and there the outward fractions
+# are already all given back (KEEP_FIRM_BP), so the lean is its own fraction ADDED to the turn-in: LEAN_FRAC at
+# LEAN_V[1], nothing at LEAN_V[0] and LEAN_V[2] (50 and 60 on the dash), in curves only. At about 0.03 m per 1 %
+# (top of the file) that is some 0.09 m; the pull-out still takes over beyond its 0.10 m, so it cannot grow.
+LEAN_V = [44.4 * CV.KPH_TO_MS, 49.4 * CV.KPH_TO_MS, 54.4 * CV.KPH_TO_MS]
+LEAN_FRAC = 0.03
+LEAN_A_BP = [0.3, 0.6]     # m/s^2 the model asks: not on straights
+
+
+def inside_lean(model_curvature: float, v_ego: float) -> float:
+  """fraction of the model's request added to the turn-in"""
+  a = abs(model_curvature) * v_ego ** 2
+  return LEAN_FRAC * float(np.interp(v_ego, LEAN_V, [0.0, 1.0, 0.0])) * float(np.interp(a, LEAN_A_BP, [0.0, 1.0]))
+
+
 RELIEF_BP = [0.10, 0.30]   # m towards the outside: share of the outward bias given back
 RELIEF_V = [0.0, 1.0]
 
