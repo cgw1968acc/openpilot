@@ -17,10 +17,12 @@ the one near its limit, and a warning 10 C under it would already show 1 % of th
   warning  GPU >= 90 C (10 under its limit) or memory >= 90 C (5 under): amber  "GPU 91°C" / "MEM 90°C"
   limit    GPU >= 100 C or memory >= 95 C (the stock overheat limits): red
 Owner 2026-12-31, after the first version (shown only from the warning on): "I want to see the temperature at all
-times". So both readings are always drawn, bottom left, right of where the model source icon sits: "G68° M80°" (G the
-GPU, M its memory), each in its own colour - soft white while ordinary, amber from its warning, red from its limit.
-The orange eGPU icon is added in front only from a warning on. HYST keeps a colour from flickering at an edge. A stale
-or missing chestnutState shows nothing.
+times". So both readings are always drawn: "G68° M80°" (G the GPU, M its memory), each in its own colour - soft white
+while ordinary, amber from its warning, red from its limit. The orange eGPU icon is added in front only from a
+warning on. HYST keeps a colour from flickering at an edge. A stale or missing chestnutState shows nothing.
+
+Where: first at the bottom left next to the model source icon (a5eb2dee5) - owner, the same day: "the numbers overlap
+the distance below, try the top right". Now right-aligned at the top right, left of the confidence ball's lane.
 """
 from openpilot.system.hardware.chestnut.status import GPU_TEMP_LIMIT, MEMORY_TEMP_LIMIT
 
@@ -30,7 +32,8 @@ HYST = 2.0                           # C under an edge before the level drops ag
 SIZE = 30                            # px
 ICON_GAP = 6                         # px between the icon and the text
 PART_GAP = 12                        # px between the two readings
-ICON_W = 61                          # px, the slot of the model source icon the text stays clear of
+RIGHT_CLEAR = 52                     # px from the right edge: the confidence ball's lane is 42 px wide
+TOP = 8                              # px from the top edge
 NONE, WARN, LIMIT = 0, 1, 2
 COLOURS = {NONE: (235, 235, 235, 200), WARN: (255, 176, 0, 255), LIMIT: (255, 70, 60, 255)}
 
@@ -68,12 +71,13 @@ class EgpuTemp:
     import raylib_nb as rl
     from openpilot.system.ui.lib.text_measure import measure_text_cached
     icon = hud._txt_chestnut_orange
-    x, y = rect.x + 14, rect.y + rect.height - 10 - icon.height
+    widths = [measure_text_cached(hud._font_bold, text, SIZE).x for text, _ in self.parts]
+    total = sum(widths) + PART_GAP * (len(widths) - 1) + (icon.width + ICON_GAP if self.level != NONE else 0)
+    x, y = rect.x + rect.width - RIGHT_CLEAR - total, rect.y + TOP
     if self.level != NONE:
-      rl.draw_texture_ex(icon, rl.Vector2(x, y), 0.0, 1.0, rl.WHITE)
-    x += ICON_W + ICON_GAP
-    y += (icon.height - SIZE) / 2
-    for text, lvl in self.parts:
+      rl.draw_texture_ex(icon, rl.Vector2(x, y + (SIZE - icon.height) / 2), 0.0, 1.0, rl.WHITE)
+      x += icon.width + ICON_GAP
+    for (text, lvl), w in zip(self.parts, widths, strict=True):
       rl.draw_text_ex(hud._font_bold, text, rl.Vector2(x + 2, y + 2), SIZE, 0, rl.Color(0, 0, 0, 160))
       rl.draw_text_ex(hud._font_bold, text, rl.Vector2(x, y), SIZE, 0, rl.Color(*COLOURS[lvl]))
-      x += measure_text_cached(hud._font_bold, text, SIZE).x + PART_GAP
+      x += w + PART_GAP
