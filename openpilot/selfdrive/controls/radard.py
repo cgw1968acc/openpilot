@@ -16,6 +16,7 @@ from openpilot.common.simple_kalman import KF1D
 from opendbc.car import structs
 from opendbc.car.hyundai.values import HyundaiFlags
 from opendbc.sunnypilot.car.hyundai.values import HyundaiFlagsSP
+from openpilot.sunnypilot.selfdrive.controls.lib.low_speed_lead import low_speed_lead_hold
 
 
 # Default lead acceleration decay set to 50% at 1s
@@ -176,7 +177,7 @@ def get_lead(v_ego: float, ready: bool, tracks: dict[int, Track], lead_msg: capn
       closest_track = min(low_speed_tracks, key=lambda c: c.dRel)
 
       # Only choose new track if it is actually closer than the previous one
-      if (not lead_dict['present']) or (closest_track.dRel < lead_dict['dRel']):
+      if ((not lead_dict['present']) or (closest_track.dRel < lead_dict['dRel'])) and low_speed_lead_hold.take_over(closest_track, lead_dict):  # sunnypilot hook
         lead_dict = closest_track.get_RadarState()
 
   return lead_dict
