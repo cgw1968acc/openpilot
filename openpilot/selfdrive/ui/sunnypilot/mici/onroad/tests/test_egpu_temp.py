@@ -7,47 +7,45 @@ def state(gpu, mem):
   return N(tempC=gpu, memoryTempC=mem)
 
 
-def test_nothing_at_the_temperatures_driven():
+def test_always_shown_and_plain_at_the_temperatures_driven():
   t = E.EgpuTemp()
   for gpu, mem in ((60, 73), (73, 84), (75, 86), (68, 80)):   # median, 90th percentile, highest of December, 12-31 noon
     t.update(state(gpu, mem))
-    assert t.label is None and t.level == E.NONE
+    assert t.parts == [(f"G{gpu}°", E.NONE), (f"M{mem}°", E.NONE)] and t.level == E.NONE
 
 
-def test_warning_shows_the_reading_nearer_to_its_limit():
+def test_each_reading_takes_its_own_colour():
   t = E.EgpuTemp()
   t.update(state(78, 90))
-  assert (t.label, t.level) == ("MEM 90°C", E.WARN)
+  assert t.parts == [("G78°", E.NONE), ("M90°", E.WARN)] and t.level == E.WARN
   t.update(state(91, 80))
-  assert (t.label, t.level) == ("GPU 91°C", E.WARN)
-  t.update(state(92, 91))                                     # both warn: memory is 4 under its limit, the GPU 8
-  assert t.label == "MEM 91°C"
-  t.update(state(101, 91))                                    # the one at its limit comes first
-  assert (t.label, t.level) == ("GPU 101°C", E.LIMIT)
+  assert t.parts == [("G91°", E.WARN), ("M80°", E.NONE)]
+  t.update(state(101, 91))
+  assert t.parts == [("G101°", E.LIMIT), ("M91°", E.WARN)] and t.level == E.LIMIT
   t.update(state(101, 96))
-  assert (t.label, t.level) == ("MEM 96°C", E.LIMIT)
+  assert t.parts == [("G101°", E.LIMIT), ("M96°", E.LIMIT)]
 
 
-def test_no_flicker_at_an_edge_and_gone_when_cool_or_stale():
+def test_no_colour_flicker_at_an_edge_and_gone_when_stale():
   t = E.EgpuTemp()
   t.update(state(70, 89.4))
-  assert t.label is None
+  assert t.mem == E.NONE
   t.update(state(70, 90.0))
-  assert t.level == E.WARN
+  assert t.mem == E.WARN
   t.update(state(70, 88.5))                                   # inside the hysteresis
-  assert t.level == E.WARN
+  assert t.mem == E.WARN
   t.update(state(70, 87.9))
-  assert t.label is None
+  assert t.mem == E.NONE
   t.update(state(70, 95.0))
-  assert t.level == E.LIMIT
+  assert t.mem == E.LIMIT
   t.update(state(70, 93.5))
-  assert t.level == E.LIMIT
+  assert t.mem == E.LIMIT
   t.update(state(70, 92.9))
-  assert t.level == E.WARN
+  assert t.mem == E.WARN
   t.update(None)                                              # chestnutState missing or stale
-  assert t.label is None and t.level == E.NONE
+  assert t.parts == [] and t.level == E.NONE
   t.update(state(70, 88.5))                                   # and the hysteresis does not survive that
-  assert t.label is None
+  assert t.mem == E.NONE and t.parts[1] == ("M88°", E.NONE)
 
 
 def test_limits_are_the_stock_overheat_limits():

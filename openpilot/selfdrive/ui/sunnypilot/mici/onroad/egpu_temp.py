@@ -16,8 +16,11 @@ GPU median 60, 90th percentile 73, highest 75 C; memory median 73, 90th percenti
 the one near its limit, and a warning 10 C under it would already show 1 % of the time in winter:
   warning  GPU >= 90 C (10 under its limit) or memory >= 90 C (5 under): amber  "GPU 91°C" / "MEM 90°C"
   limit    GPU >= 100 C or memory >= 95 C (the stock overheat limits): red
-The reading nearer to its own limit is the one shown, next to where the model source icon sits (bottom left), with
-the orange eGPU icon. HYST keeps it from flickering at an edge. A stale or missing chestnutState shows nothing.
+Owner 2026-12-31, after the first version (shown only from the warning on): "I want to see the temperature at all
+times". So both readings are always drawn, bottom left, right of where the model source icon sits: "G68° M80°" (G the
+GPU, M its memory), each in its own colour - soft white while ordinary, amber from its warning, red from its limit.
+The orange eGPU icon is added in front only from a warning on. HYST keeps a colour from flickering at an edge. A stale
+or missing chestnutState shows nothing.
 """
 from openpilot.system.hardware.chestnut.status import GPU_TEMP_LIMIT, MEMORY_TEMP_LIMIT
 
@@ -26,9 +29,10 @@ MEM_WARN = MEMORY_TEMP_LIMIT - 5.0   # C
 HYST = 2.0                           # C under an edge before the level drops again
 SIZE = 30                            # px
 ICON_GAP = 6                         # px between the icon and the text
-AMBER = (255, 176, 0)
-RED = (255, 70, 60)
+PART_GAP = 12                        # px between the two readings
+ICON_W = 61                          # px, the slot of the model source icon the text stays clear of
 NONE, WARN, LIMIT = 0, 1, 2
+COLOURS = {NONE: (235, 235, 235, 200), WARN: (255, 176, 0, 255), LIMIT: (255, 70, 60, 255)}
 
 
 def level(temp: float, warn: float, limit: float, was: int) -> int:
@@ -44,33 +48,32 @@ class EgpuTemp:
   def __init__(self):
     self.gpu = NONE
     self.mem = NONE
-    self.label: str | None = None
     self.level = NONE
+    self.parts: list[tuple[str, int]] = []   # (text, level) per reading; empty = nothing drawn
 
   def update(self, state) -> None:
     """state: chestnutState, or None when it is missing or stale"""
     if state is None:
       self.gpu = self.mem = self.level = NONE
-      self.label = None
+      self.parts = []
       return
     self.gpu = level(state.tempC, GPU_WARN, GPU_TEMP_LIMIT, self.gpu)
     self.mem = level(state.memoryTempC, MEM_WARN, MEMORY_TEMP_LIMIT, self.mem)
     self.level = max(self.gpu, self.mem)
-    if self.level == NONE:
-      self.label = None
-      return
-    # the reading at the higher level; at the same level the one nearer to its own limit
-    mem_first = (self.mem, state.memoryTempC - MEMORY_TEMP_LIMIT) >= (self.gpu, state.tempC - GPU_TEMP_LIMIT)
-    self.label = f"MEM {state.memoryTempC:.0f}°C" if mem_first else f"GPU {state.tempC:.0f}°C"
+    self.parts = [(f"G{state.tempC:.0f}°", self.gpu), (f"M{state.memoryTempC:.0f}°", self.mem)]
 
   def draw(self, hud, rect) -> None:
-    if self.label is None:
+    if not self.parts:
       return
     import raylib_nb as rl
+    from openpilot.system.ui.lib.text_measure import measure_text_cached
     icon = hud._txt_chestnut_orange
     x, y = rect.x + 14, rect.y + rect.height - 10 - icon.height
-    rl.draw_texture_ex(icon, rl.Vector2(x, y), 0.0, 1.0, rl.WHITE)
-    r, g, b = RED if self.level == LIMIT else AMBER
-    pos = rl.Vector2(x + icon.width + ICON_GAP, y + (icon.height - SIZE) / 2)
-    rl.draw_text_ex(hud._font_bold, self.label, rl.Vector2(pos.x + 2, pos.y + 2), SIZE, 0, rl.Color(0, 0, 0, 160))
-    rl.draw_text_ex(hud._font_bold, self.label, pos, SIZE, 0, rl.Color(r, g, b, 255))
+    if self.level != NONE:
+      rl.draw_texture_ex(icon, rl.Vector2(x, y), 0.0, 1.0, rl.WHITE)
+    x += ICON_W + ICON_GAP
+    y += (icon.height - SIZE) / 2
+    for text, lvl in self.parts:
+      rl.draw_text_ex(hud._font_bold, text, rl.Vector2(x + 2, y + 2), SIZE, 0, rl.Color(0, 0, 0, 160))
+      rl.draw_text_ex(hud._font_bold, text, rl.Vector2(x, y), SIZE, 0, rl.Color(*COLOURS[lvl]))
+      x += measure_text_cached(hud._font_bold, text, SIZE).x + PART_GAP
