@@ -210,3 +210,53 @@ def test_launch_floor_grows_with_a_lead_that_leaves_briskly():
   # the lead brakes while we are still below it: we are faster -> done at once
   s = started()
   assert s.floor(0.3, 3.0, lead(d=8.0, v=2.0, v_rel=-1.0), 1.9) == 0.3 and s.t_floor is None
+
+
+def inch(s, gap0, gap1, v_lead=0.36, plan=0.05):
+  """we stand, the lead inches from gap0 to gap1 fast enough for the launch"""
+  outs, gap = [], gap0
+  while gap < gap1 - 1e-9:
+    gap = min(gap + v_lead * DT, gap1)
+    ss = s.update(True, 0.0, lead(d=gap, v=v_lead), plan)
+    outs.append((ss, s.floor(plan, 0.0, lead(d=gap, v=v_lead), 1.5)))
+  return outs
+
+
+def test_a_launch_the_lead_takes_back_creeps_on_when_there_is_room():
+  """route 000000c5 11:59:17: the lead inches 5.0 -> 5.5 m at 1.2 kph and reads 0.8 kph again 0.6 s after we let go"""
+  s = ls.LaunchStart(DT)
+  assert all(o == (True, -0.02) for o in stand(s, 5.0, 100, v_lead=0.1, plan=-0.02))
+  outs = inch(s, 5.0, 5.3)
+  assert outs[-1][0] is False and outs[-1][1] == pytest.approx(0.70, abs=0.03)   # the launch: let go, +0.7
+  assert s.creep_a is None                                                      # 0.3 m is not CreepUp's own trigger
+  v, gap, a_seen = 0.0, 5.3, []
+  for _ in range(600):                                                          # it stands again; the car follows the request
+    plan = -0.08 if not a_seen else -0.6                                        # as recorded, then the MPC behind a standing lead (the creep only lifts)
+    ss = s.update(True, v, lead(d=gap, v=0.22 if not a_seen else 0.0), plan)
+    a = s.floor(plan, v, lead(d=gap, v=0.22 if not a_seen else 0.0), 1.5)
+    if ss:
+      break
+    a_seen.append(a)
+    assert ls.CREEP_A_MIN <= a <= ls.CREEP_A_GO
+    v = max(v + a * DT, 0.0)
+    gap -= v * DT
+    assert v <= ls.CREEP_V_MAX + 1e-6
+  assert a_seen[0] == pytest.approx(ls.CREEP_A_GO) and s.t_floor is None         # not a stop: the creep, from the first cycle
+  assert ss and v < ls.V_EGO and ls.CREEP_TARGET - 0.2 < gap < ls.CREEP_TARGET + 0.3   # the creep ends at its usual place
+  assert all(o == (True, -0.3) for o in stand(s, gap, 100))                     # and stays
+
+
+def test_a_launch_taken_back_without_room_or_on_another_target_is_a_stop_as_before():
+  s = ls.LaunchStart(DT)                                                        # 11:59:49: 3.9 -> 4.2 m, under CREEP_TRIGGER
+  stand(s, 3.9, 100, v_lead=0.1, plan=-0.02)
+  assert inch(s, 3.9, 4.2)[-1][0] is False
+  assert s.update(True, 0.0, lead(d=4.2, v=0.2), -0.08) is True and s.creep_a is None
+  assert s.floor(-0.08, 0.0, lead(d=4.2, v=0.2), 1.5) == -0.08 and s.t_floor is None
+  s = ls.LaunchStart(DT)                                                        # the radar on a farther target that rolls a little
+  stand(s, 3.9, 100, v_lead=0.1, plan=-0.02)
+  assert inch(s, 7.5, 7.9)[-1][0] is False                                      # the launch itself is as it was
+  assert s.update(True, 0.0, lead(d=7.9, v=0.1), -0.08) is True and s.creep_a is None   # but no creep towards it
+  s = ls.LaunchStart(DT)                                                        # already rolling for the wheel speeds: the plan's business
+  stand(s, 5.0, 100, v_lead=0.1, plan=-0.02)
+  inch(s, 5.0, 5.3)
+  assert s.update(True, 0.5, lead(d=5.3, v=0.2), -0.08) is True and s.creep_a is None

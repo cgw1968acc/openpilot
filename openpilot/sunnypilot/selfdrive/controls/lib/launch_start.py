@@ -66,6 +66,22 @@ Three parts, as on dpcr:
      - the lead's own measured speed (above LAUNCH_V, the radar's standing noise) accounts for at least CREEP_TRAVEL
        of the growth - a standing target farther away does not.
    A running creep ends on a step in either direction.
+
+6. A launch that the lead takes back (owner 2026-12-31, route 000000c5 11:59:22 bookmark: "crept a tiny bit, then a
+   jolt at the stop"). The lead inched: 5.0 -> 5.5 m in a second at 1.0 - 1.4 kph, part 2 let go (0.3 m/s for T_ON)
+   and part 4 asked +0.70; 0.6 s later the lead read 0.8 kph, the floor ended and the plan was a stop again. The
+   brake was gone and +0.7 .. +0.8 had been sent for 0.5 s, so the car was rolling (accelerometer +0.12 m/s^2 for a
+   second, too slow for the wheel speeds and under one encoder step) when the brake came back at -0.25 .. -0.44: 0.46
+   m/s^2 of deceleration for 0.1 s and a rebound - the jolt. Same route 11:59:49, 4.2 m behind the same car: +0.67.
+   Backup 2026-12-29 / 30 plus today, 72 launches behind a lead: 8 taken back within 3 s, 5 of them a frame or two
+   long with the real launch right behind, 3 with the car set rolling and caught (0.45 - 0.67 m/s^2).
+   The lead's speed at the moment of letting go does not tell them apart (0.30 - 0.35 m/s here; 7 launches that went
+   on to 5 - 8 kph began the same, and asking for 0.5 m/s costs the others 0.10 s median, 0.49 s at the 90th
+   percentile), and a rolling car cannot be stopped without a nod. So the launch is not taken back when there is
+   room: the lead stands again while we still read standing, on the same target (no step in the gap, as in part 5)
+   and CREEP_TRIGGER or more ahead -> CreepUp takes the car on to its usual place behind the lead, at its own pace
+   and with its own soft stop. That is what part 5 is for; only its proof that the lead moved (CREEP_MOVED,
+   CREEP_TRAVEL) is replaced by part 2's. Closer than CREEP_TRIGGER nothing changes.
 """
 import numpy as np
 
@@ -146,6 +162,14 @@ class CreepUp:
     self.gap_prev = 0.0
     self.moved = False                 # the car has rolled during this creep
 
+  def take_over(self, gap: float) -> bool:
+    """a launch behind this lead has just been given up because it stands again: creep on to it, if it is the target
+    we stood behind and far enough ahead"""
+    if self.t_active is not None or self.other or gap < CREEP_TRIGGER:
+      return False
+    self.t_active, self.gap_prev, self.moved = 0.0, gap, False
+    return True
+
   def _standing(self, gap: float, v_lead: float) -> bool:
     """we stand: has the target we stand behind moved up?"""
     if self.gap_last is not None and abs(gap - self.gap_last) >= CREEP_JUMP:
@@ -201,6 +225,8 @@ class LaunchStart:
       self.t += self.dt
     else:
       self.t = 0.0
+    if self.t_floor is not None and v_ego < V_EGO and lead is not None and lead.present and lead.vLead < LEAD_V:
+      self.creep_up.take_over(lead.dRel)  # the lead that drew us off stands again: creep up to it, do not brake the roll
     self.creep_a = self.creep_up.update(v_ego, lead, a_target)
     if self.t >= T_ON - 1e-6 and a_target > 0.0:
       if self.t_floor is None:
